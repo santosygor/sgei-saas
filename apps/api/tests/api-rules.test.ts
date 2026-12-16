@@ -1,0 +1,504 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import request from "supertest";
+import jwt from "jsonwebtoken";
+import { PERMISSIONS } from "@sgei/shared";
+import { env } from "../src/config/env";
+
+// Mock estruturado do Prisma Client para validar endpoints Express, RBAC, isolamento multiempresa, FEFO e aprovações sem exigir Postgres ativo
+const mockState = {
+  sessions: new Map<string, any>(),
+  products: new Map<string, any>(),
+  batches: new Map<string, any>(),
+  rules: new Map<string, any>(),
+  movements: new Map<string, any>(),
+  approvals: new Map<string, any>(),
+};
+
+vi.mock("../src/config/prisma", () => {
+  const prismaMock: any = {
+    session: {
+      findUnique: vi.fn(async ({ where }: any) => mockState.sessions.get(where.jti) ?? null),
+      update: vi.fn(async ({ where, data }: any) => {
+        const s = mockState.sessions.get(where.jti);
+        if (s) Object.assign(s, data);
+        return s;
+      }),
+      updateMany: vi.fn(async () => ({ count: 1 })),
+    },
+    product: {
+      findFirst: vi.fn(async ({ where, include }: any) => {
+        const p = mockState.products.get(where.id);
+        if (!p) return null;
+        if (where.companyId && p.companyId !== where.companyId) return null;
+        if (include?.batches) {
+          const batches = Array.from(mockState.batches.values()).filter(
+            (b) => b.companyId === p.companyId && b.productId === p.id && b.quantity > 0 && b.status === "ACTIVE"
+          );
+          return { ...p, batches };
+        }
+        return p;
+      }),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const p = mockState.products.get(where.id);
+        if (!p || p.companyId !== where.companyId || !p.isActive) return { count: 0 };
+        const minGte = where.currentStock?.gte ?? 0;
+        if (p.currentStock < minGte) return { count: 0 };
+        if (data.currentStock?.decrement) {
+          p.currentStock -= data.currentStock.decrement;
+        }
+        if (data.currentStock?.increment) {
+          p.currentStock += data.currentStock.increment;
+        }
+        return { count: 1 };
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const p = mockState.products.get(where.id);
+        if (data.currentStock?.increment) p.currentStock += data.currentStock.increment;
+        if (data.costPrice !== undefined) p.costPrice = data.costPrice;
+        return p;
+      }),
+    },
+    supplier: {
+      findFirst: vi.fn(async () => null),
+    },
+    batch: {
+      findMany: vi.fn(async ({ where }: any) => {
+        return Array.from(mockState.batches.values()).filter(
+          (b) =>
+            b.companyId === where.companyId &&
+            b.productId === where.productId &&
+            b.quantity > 0 &&
+            b.status === "ACTIVE"
+        );
+      }),
+      findFirst: vi.fn(async ({ where }: any) => {
+        const b = mockState.batches.get(where.id);
+        if (!b || b.companyId !== where.companyId || b.productId !== where.productId) return null;
+        return b;
+      }),
+      findUnique: vi.fn(async ({ where }: any) => {
+        if (where.id) return mockState.batches.get(where.id) ?? null;
+        const key = where.companyId_productId_batchNumber;
+        if (key) {
+          return (
+            Array.from(mockState.batches.values()).find(
+              (b) =>
+                b.companyId === key.companyId &&
+                b.productId === key.productId &&
+                b.batchNumber === key.batchNumber
+            ) ?? null
+          );
+        }
+        return null;
+      }),
+      create: vi.fn(async ({ data }: any) => {
+        const b = { id: `batch-${mockState.batches.size + 1}`, createdAt: new Date(), ...data };
+        mockState.batches.set(b.id, b);
+        return b;
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const b = mockState.batches.get(where.id);
+        if (data.quantity?.increment) b.quantity += data.quantity.increment;
+        if (data.status) b.status = data.status;
+        return b;
+      }),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const b = mockState.batches.get(where.id);
+        if (!b || b.quantity < (where.quantity?.gte ?? 0)) return { count: 0 };
+        if (data.quantity?.decrement) b.quantity -= data.quantity.decrement;
+        return { count: 1 };
+      }),
+    },
+    movementRuleConfig: {
+      findUnique: vi.fn(async ({ where }: any) => {
+        const k = `${where.companyId_movementType.companyId}:${where.companyId_movementType.movementType}`;
+        return mockState.rules.get(k) ?? null;
+      }),
+    },
+    stockMovement: {
+      create: vi.fn(async ({ data }: any) => {
+        const m = { id: `mov-${mockState.movements.size + 1}`, createdAt: new Date(), ...data };
+        mockState.movements.set(m.id, m);
+        return m;
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const m = mockState.movements.get(where.id);
+        Object.assign(m, data);
+        return m;
+      }),
+      findUnique: vi.fn(async ({ where }: any) => {
+        const m = mockState.movements.get(where.id);
+        if (!m) return null;
+        return {
+          ...m,
+          product: mockState.products.get(m.productId),
+          supplier: null,
+          batch: m.batchId ? mockState.batches.get(m.batchId) : null,
+          allocations: [],
+          requestedBy: { id: m.requestedById, name: "Usuário Teste" },
+          confirmedBy: m.confirmedById ? { id: m.confirmedById, name: "Usuário Teste" } : null,
+          approvalRequest: null,
+        };
+      }),
+    },
+    stockMovementAllocation: {
+      create: vi.fn(async ({ data }: any) => data),
+    },
+    approvalRequest: {
+      create: vi.fn(async ({ data }: any) => {
+        const a = { id: `apr-${mockState.approvals.size + 1}`, createdAt: new Date(), ...data };
+        mockState.approvals.set(a.id, a);
+        return a;
+      }),
+      findFirst: vi.fn(async ({ where }: any) => {
+        const a = mockState.approvals.get(where.id);
+        if (!a || a.companyId !== where.companyId) return null;
+        return {
+          ...a,
+          movement: a.movementId ? mockState.movements.get(a.movementId) : null,
+          inventorySession: null,
+        };
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const a = mockState.approvals.get(where.id);
+        Object.assign(a, data);
+        return a;
+      }),
+    },
+    $transaction: vi.fn(async (fn: any) => fn(prismaMock)),
+  };
+
+  return { prisma: prismaMock };
+});
+
+import { createApp } from "../src/app";
+
+function registerSession(params: {
+  userId: string;
+  companyId: string;
+  jti: string;
+  permissions: string[];
+  mustChangePassword?: boolean;
+}) {
+  mockState.sessions.set(params.jti, {
+    id: `sess-${params.jti}`,
+    jti: params.jti,
+    userId: params.userId,
+    companyId: params.companyId,
+    revokedAt: null,
+    expiresAt: new Date(Date.now() + 3600_000),
+    user: {
+      id: params.userId,
+      companyId: params.companyId,
+      roleId: "role-1",
+      name: "Usuário Teste",
+      email: "user@test.com",
+      status: "ACTIVE",
+      mustChangePassword: params.mustChangePassword ?? false,
+      company: { id: params.companyId, code: params.companyId, name: "Empresa", isActive: true },
+      role: {
+        id: "role-1",
+        name: "Operacional",
+        permissions: params.permissions.map((p) => ({ permissionCode: p })),
+      },
+      permissionOverrides: [],
+    },
+  });
+
+  return jwt.sign({ sub: params.userId, companyId: params.companyId, jti: params.jti }, env.JWT_SECRET);
+}
+
+describe("SGEI API - Regras de Segurança, Multiempresa, Estoque, FEFO e Aprovações", () => {
+  const app = createApp();
+  const prodId = "11111111-1111-4111-8111-111111111111";
+  const prodBId = "22222222-2222-4222-8222-222222222222";
+  const expiredBatchId = "33333333-3333-4333-8333-333333333333";
+  const validBatchId = "44444444-4444-4444-8444-444444444444";
+
+  beforeEach(() => {
+    mockState.sessions.clear();
+    mockState.products.clear();
+    mockState.batches.clear();
+    mockState.rules.clear();
+    mockState.movements.clear();
+    mockState.approvals.clear();
+
+    mockState.products.set(prodId, {
+      id: prodId,
+      companyId: "comp-a",
+      sku: "MED-01",
+      name: "Dipirona",
+      mainUnit: "COMP",
+      currentStock: 30,
+      minStock: 5,
+      costPrice: 1,
+      requiresBatch: true,
+      requiresExpiry: true,
+      isActive: true,
+      unitConversions: [{ unitCode: "CX10", unitName: "Caixa 10", factorToMain: 10, isActive: true }],
+      batches: [],
+      category: null,
+    });
+
+    mockState.products.set(prodBId, {
+      id: prodBId,
+      companyId: "comp-b",
+      sku: "MED-99",
+      name: "Produto Empresa B",
+      mainUnit: "UN",
+      currentStock: 50,
+      minStock: 5,
+      costPrice: 10,
+      requiresBatch: false,
+      requiresExpiry: false,
+      isActive: true,
+      unitConversions: [],
+      batches: [],
+      category: null,
+    });
+
+    mockState.batches.set(expiredBatchId, {
+      id: expiredBatchId,
+      companyId: "comp-a",
+      productId: prodId,
+      batchNumber: "LOTE-VENC",
+      expiryDate: new Date("2020-01-01T00:00:00Z"),
+      quantity: 10,
+      status: "ACTIVE",
+      createdAt: new Date("2020-01-01"),
+    });
+
+    mockState.batches.set(validBatchId, {
+      id: validBatchId,
+      companyId: "comp-a",
+      productId: prodId,
+      batchNumber: "LOTE-OK",
+      expiryDate: new Date("2030-01-01T00:00:00Z"),
+      quantity: 20,
+      status: "ACTIVE",
+      createdAt: new Date("2026-01-01"),
+    });
+  });
+
+  it("bloqueia acesso a rotas operacionais no primeiro acesso antes da troca de senha (RF005)", async () => {
+    const token = registerSession({
+      userId: "u1",
+      companyId: "comp-a",
+      jti: "jti-1",
+      permissions: [PERMISSIONS.PRODUCTS_VIEW],
+      mustChangePassword: true,
+    });
+
+    const res = await request(app)
+      .get(`/api/v1/products/${prodId}`)
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe("PASSWORD_CHANGE_REQUIRED");
+  });
+
+  it("garante isolamento multiempresa impedindo acesso a produto de outra empresa (RNF001)", async () => {
+    const tokenA = registerSession({
+      userId: "u1",
+      companyId: "comp-a",
+      jti: "jti-a",
+      permissions: [PERMISSIONS.PRODUCTS_VIEW],
+    });
+
+    const res = await request(app)
+      .get(`/api/v1/products/${prodBId}`)
+      .set("Authorization", `Bearer ${tokenA}`);
+
+    expect(res.status).toBe(404);
+  });
+
+  it("valida permissões no backend retornando 403 quando usuário não tem permissão (RNF003)", async () => {
+    const token = registerSession({
+      userId: "u1",
+      companyId: "comp-a",
+      jti: "jti-perm",
+      permissions: [PERMISSIONS.PRODUCTS_VIEW],
+    });
+
+    const res = await request(app)
+      .post("/api/v1/movements")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        productId: prodId,
+        type: "OUTBOUND",
+        quantity: 1,
+        unitCode: "COMP",
+      });
+
+    expect(res.status).toBe(403);
+  });
+
+  it("converte unidade alternativa na entrada e preserva fator de conversão (RF024, RF025)", async () => {
+    const token = registerSession({
+      userId: "u1",
+      companyId: "comp-a",
+      jti: "jti-in",
+      permissions: [PERMISSIONS.STOCK_INBOUND],
+    });
+
+    const res = await request(app)
+      .post("/api/v1/movements")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        productId: prodId,
+        type: "INBOUND",
+        quantity: 2,
+        unitCode: "CX10",
+        batchNumber: "LOTE-NOVO",
+        expiryDate: "2028-12-31",
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.movement.quantityMain).toBe(20);
+    expect(res.body.movement.conversionFactorUsed).toBe(10);
+    expect(mockState.products.get(prodId).currentStock).toBe(50);
+  });
+
+  it("bloqueia saída comercial de lote vencido e saída superior ao saldo disponível (RF036, RF044)", async () => {
+    const token = registerSession({
+      userId: "u1",
+      companyId: "comp-a",
+      jti: "jti-out",
+      permissions: [PERMISSIONS.STOCK_OUTBOUND, PERMISSIONS.BATCHES_MANUAL_SELECT],
+    });
+
+    // Tentativa manual em lote vencido
+    const expiredRes = await request(app)
+      .post("/api/v1/movements")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        productId: prodId,
+        type: "OUTBOUND",
+        quantity: 2,
+        unitCode: "COMP",
+        manualBatchSelection: true,
+        batchId: expiredBatchId,
+        manualBatchReason: "Tentativa de uso manual",
+      });
+
+    expect(expiredRes.status).toBe(400);
+    expect(expiredRes.body.error.code).toBe("BATCH_EXPIRED_BLOCKED");
+
+    // Tentativa acima do saldo válido (só há 20 válidos no LOTE-OK, 10 estão vencidos)
+    const insufficientRes = await request(app)
+      .post("/api/v1/movements")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        productId: prodId,
+        type: "OUTBOUND",
+        quantity: 25,
+        unitCode: "COMP",
+      });
+
+    expect(insufficientRes.status).toBe(409);
+  });
+
+  it("bloqueia autoaprovação em fluxo hierárquico e permite aprovação por outro supervisor (RF051, RN007)", async () => {
+    mockState.rules.set("comp-a:ADJUSTMENT_OUT", {
+      companyId: "comp-a",
+      movementType: "ADJUSTMENT_OUT",
+      approvalMode: "HIERARCHICAL_APPROVAL",
+      quantityThreshold: null,
+      alertThreshold: null,
+      requireReason: true,
+    });
+
+    const tokenRequester = registerSession({
+      userId: "req-1",
+      companyId: "comp-a",
+      jti: "jti-req",
+      permissions: [PERMISSIONS.STOCK_ADJUST, PERMISSIONS.APPROVALS_DECIDE],
+    });
+
+    const tokenSupervisor = registerSession({
+      userId: "sup-2",
+      companyId: "comp-a",
+      jti: "jti-sup",
+      permissions: [PERMISSIONS.APPROVALS_DECIDE],
+    });
+
+    const createRes = await request(app)
+      .post("/api/v1/movements")
+      .set("Authorization", `Bearer ${tokenRequester}`)
+      .send({
+        productId: prodId,
+        type: "ADJUSTMENT_OUT",
+        quantity: 5,
+        unitCode: "COMP",
+        batchId: validBatchId,
+        reason: "Avaria identificada na prateleira",
+      });
+
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.movement.status).toBe("PENDING_APPROVAL");
+    const approvalId = Array.from(mockState.approvals.values())[0].id;
+
+    // Tentativa de autoaprovação pelo solicitante deve ser bloqueada
+    const selfApproveRes = await request(app)
+      .post(`/api/v1/approvals/${approvalId}/decide`)
+      .set("Authorization", `Bearer ${tokenRequester}`)
+      .send({ decision: "APPROVED" });
+
+    expect(selfApproveRes.status).toBe(403);
+    expect(selfApproveRes.body.error.code).toBe("SELF_APPROVAL_BLOCKED");
+
+    // Supervisor diferente aprova com sucesso e deduz estoque
+    const approveRes = await request(app)
+      .post(`/api/v1/approvals/${approvalId}/decide`)
+      .set("Authorization", `Bearer ${tokenSupervisor}`)
+      .send({ decision: "APPROVED", reason: "Conferido e autorizado" });
+
+    expect(approveRes.status).toBe(200);
+    expect(mockState.products.get(prodId).currentStock).toBe(25);
+    expect(mockState.batches.get(validBatchId).quantity).toBe(15);
+  });
+
+  it("executa preview FEFO e lançamento em lote multi-itens atomicamente", async () => {
+    const token = registerSession({
+      userId: "u1",
+      companyId: "comp-a",
+      jti: "jti-batch",
+      permissions: [PERMISSIONS.STOCK_VIEW, PERMISSIONS.STOCK_INBOUND, PERMISSIONS.STOCK_OUTBOUND],
+    });
+
+    const previewRes = await request(app)
+      .post("/api/v1/movements/preview-fefo")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ productId: prodId, quantity: 1, unitCode: "CX10" });
+
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.body.preview.quantityMain).toBe(10);
+    expect(previewRes.body.preview.allocations[0].batchNumber).toBe("LOTE-OK");
+
+    const batchRes = await request(app)
+      .post("/api/v1/movements/batch")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        items: [
+          {
+            productId: prodId,
+            type: "INBOUND",
+            quantity: 1,
+            unitCode: "CX10",
+            batchNumber: "LOTE-OK",
+            expiryDate: "2030-01-01",
+          },
+          {
+            productId: prodId,
+            type: "OUTBOUND",
+            quantity: 5,
+            unitCode: "COMP",
+          },
+        ],
+      });
+
+    expect(batchRes.status).toBe(201);
+    expect(batchRes.body.movements).toHaveLength(2);
+    expect(mockState.products.get(prodId).currentStock).toBe(35);
+  });
+});

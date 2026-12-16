@@ -1,0 +1,508 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  BLOCKED
+  INACTIVE
+  TERMINATED
+}
+
+enum PermissionEffect {
+  GRANT
+  REVOKE
+}
+
+enum MovementType {
+  INBOUND
+  OUTBOUND
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  DISCARD
+  INVENTORY_ADJUSTMENT
+}
+
+enum MovementStatus {
+  PENDING_APPROVAL
+  PENDING_CONFIRMATION
+  CONFIRMED
+  REJECTED
+  CANCELLED
+}
+
+enum ApprovalMode {
+  NONE
+  INDIVIDUAL_CONFIRMATION
+  HIERARCHICAL_APPROVAL
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ApprovalEntityType {
+  MOVEMENT
+  INVENTORY_ADJUSTMENT
+}
+
+enum BatchStatus {
+  ACTIVE
+  EXPIRED
+  DEPLETED
+  DISCARDED
+}
+
+enum InventorySessionStatus {
+  OPEN
+  COUNTING
+  ANALYSIS
+  PENDING_APPROVAL
+  CLOSED
+  CANCELLED
+}
+
+enum InventoryItemStatus {
+  PENDING
+  COUNTED_OK
+  RECOUNT_REQUIRED
+  THIRD_COUNT_REQUIRED
+  PENDING_ANALYSIS
+  RESOLVED
+  ADJUSTED
+}
+
+model Company {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  name      String
+  cnpj      String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  settings             CompanySettings?
+  roles                Role[]
+  users                User[]
+  userPermissionOverrides UserPermissionOverride[]
+  sessions             Session[]
+  permissionAuditLogs  PermissionAuditLog[]
+  categories           Category[]
+  suppliers            Supplier[]
+  products             Product[]
+  unitConversions      ProductUnitConversion[]
+  batches              Batch[]
+  movementRuleConfigs  MovementRuleConfig[]
+  stockMovements       StockMovement[]
+  approvalRequests     ApprovalRequest[]
+  inventorySessions    InventorySession[]
+  inventoryItems       InventoryItem[]
+  inventoryCounts      InventoryCount[]
+
+  @@index([code])
+}
+
+model CompanySettings {
+  id                          String       @id @default(uuid())
+  companyId                   String       @unique
+  expiryAlertDays             Int          @default(30)
+  inventoryDivergenceQtyLimit Decimal      @default(0) @db.Decimal(14, 4)
+  inventoryDivergencePctLimit Decimal      @default(2) @db.Decimal(5, 2)
+  inventoryApprovalMode       ApprovalMode @default(HIERARCHICAL_APPROVAL)
+  allowThirdCount             Boolean      @default(true)
+  updatedAt                   DateTime     @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  companyId   String
+  name        String
+  description String?
+  isSystem    Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company     Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  permissions RolePermission[]
+  users       User[]
+  auditLogs   PermissionAuditLog[]
+
+  @@unique([companyId, name])
+  @@index([companyId])
+}
+
+model RolePermission {
+  roleId         String
+  permissionCode String
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionCode])
+}
+
+model User {
+  id                 String     @id @default(uuid())
+  companyId          String
+  roleId             String
+  name               String
+  email              String
+  passwordHash       String
+  status             UserStatus @default(ACTIVE)
+  mustChangePassword Boolean    @default(true)
+  terminatedAt       DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  company               Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  role                  Role                     @relation(fields: [roleId], references: [id])
+  permissionOverrides   UserPermissionOverride[] @relation("UserOverrides")
+  grantedOverrides      UserPermissionOverride[] @relation("GrantedByUser")
+  sessions              Session[]
+  actedAuditLogs        PermissionAuditLog[]     @relation("AuditActor")
+  targetAuditLogs       PermissionAuditLog[]     @relation("AuditTargetUser")
+  requestedMovements    StockMovement[]          @relation("MovementRequester")
+  confirmedMovements    StockMovement[]          @relation("MovementConfirmer")
+  requestedApprovals    ApprovalRequest[]        @relation("ApprovalRequester")
+  reviewedApprovals     ApprovalRequest[]        @relation("ApprovalReviewer")
+  createdInventories    InventorySession[]       @relation("InventoryCreator")
+  approvedInventories   InventorySession[]       @relation("InventoryApprover")
+  resolvedInventoryItems InventoryItem[]         @relation("InventoryResolver")
+  inventoryCounts       InventoryCount[]
+
+  @@unique([companyId, email])
+  @@index([companyId, status])
+}
+
+model UserPermissionOverride {
+  id             String           @id @default(uuid())
+  companyId      String
+  userId         String
+  permissionCode String
+  effect         PermissionEffect
+  grantedById    String
+  reason         String?
+  createdAt      DateTime         @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user      User    @relation("UserOverrides", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User    @relation("GrantedByUser", fields: [grantedById], references: [id])
+
+  @@unique([userId, permissionCode])
+  @@index([companyId, userId])
+}
+
+model Session {
+  id        String    @id @default(uuid())
+  companyId String
+  userId    String
+  jti       String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  userAgent String?
+  ipAddress String?
+  createdAt DateTime  @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, userId])
+  @@index([jti])
+}
+
+model PermissionAuditLog {
+  id           String   @id @default(uuid())
+  companyId    String
+  actorUserId  String
+  targetUserId String?
+  targetRoleId String?
+  action       String
+  details      Json
+  createdAt    DateTime @default(now())
+
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actor      User    @relation("AuditActor", fields: [actorUserId], references: [id])
+  targetUser User?   @relation("AuditTargetUser", fields: [targetUserId], references: [id])
+  targetRole Role?   @relation(fields: [targetRoleId], references: [id])
+
+  @@index([companyId, createdAt])
+}
+
+model Category {
+  id          String   @id @default(uuid())
+  companyId   String
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company  Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([companyId, name])
+  @@index([companyId])
+}
+
+model Supplier {
+  id         String    @id @default(uuid())
+  companyId  String
+  name       String
+  document   String?
+  email      String?
+  phone      String?
+  address    String?
+  isActive   Boolean   @default(true)
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  movements StockMovement[]
+
+  @@index([companyId, isActive])
+}
+
+model Product {
+  id             String    @id @default(uuid())
+  companyId      String
+  categoryId     String?
+  sku            String
+  barcode        String?
+  name           String
+  description    String?
+  mainUnit       String
+  minStock       Decimal   @default(0) @db.Decimal(14, 4)
+  currentStock   Decimal   @default(0) @db.Decimal(14, 4)
+  costPrice      Decimal   @default(0) @db.Decimal(14, 4)
+  requiresBatch  Boolean   @default(false)
+  requiresExpiry Boolean   @default(false)
+  isActive       Boolean   @default(true)
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  company         Company                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category        Category?               @relation(fields: [categoryId], references: [id])
+  unitConversions ProductUnitConversion[]
+  batches         Batch[]
+  movements       StockMovement[]
+  inventoryItems  InventoryItem[]
+
+  @@unique([companyId, sku])
+  @@index([companyId, barcode])
+  @@index([companyId, isActive])
+  @@index([companyId, categoryId])
+}
+
+model ProductUnitConversion {
+  id           String   @id @default(uuid())
+  companyId    String
+  productId    String
+  unitCode     String
+  unitName     String
+  factorToMain Decimal  @db.Decimal(14, 6)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, unitCode])
+  @@index([companyId, productId])
+}
+
+model Batch {
+  id          String      @id @default(uuid())
+  companyId   String
+  productId   String
+  batchNumber String
+  expiryDate  DateTime?
+  quantity    Decimal     @default(0) @db.Decimal(14, 4)
+  status      BatchStatus @default(ACTIVE)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  company        Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product        Product                   @relation(fields: [productId], references: [id])
+  movements      StockMovement[]
+  allocations    StockMovementAllocation[]
+  inventoryItems InventoryItem[]
+
+  @@unique([companyId, productId, batchNumber])
+  @@index([companyId, productId])
+  @@index([companyId, expiryDate])
+}
+
+model MovementRuleConfig {
+  id                String       @id @default(uuid())
+  companyId         String
+  movementType      MovementType
+  approvalMode      ApprovalMode @default(NONE)
+  quantityThreshold Decimal?     @db.Decimal(14, 4)
+  alertThreshold    Decimal?     @db.Decimal(14, 4)
+  requireReason     Boolean      @default(false)
+  updatedAt         DateTime     @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, movementType])
+  @@index([companyId])
+}
+
+model StockMovement {
+  id                   String         @id @default(uuid())
+  companyId            String
+  productId            String
+  supplierId           String?
+  batchId              String?
+  type                 MovementType
+  status               MovementStatus
+  originalUnit         String
+  originalQuantity     Decimal        @db.Decimal(14, 4)
+  conversionFactorUsed Decimal        @db.Decimal(14, 6)
+  quantityMain         Decimal        @db.Decimal(14, 4)
+  unitCost             Decimal?       @db.Decimal(14, 4)
+  reason               String?
+  manualBatchSelection Boolean        @default(false)
+  manualBatchReason    String?
+  requestedById        String
+  confirmedById        String?
+  confirmedAt          DateTime?
+  createdAt            DateTime       @default(now())
+
+  company         Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product         Product                   @relation(fields: [productId], references: [id])
+  supplier        Supplier?                 @relation(fields: [supplierId], references: [id])
+  batch           Batch?                    @relation(fields: [batchId], references: [id])
+  requestedBy     User                      @relation("MovementRequester", fields: [requestedById], references: [id])
+  confirmedBy     User?                     @relation("MovementConfirmer", fields: [confirmedById], references: [id])
+  allocations     StockMovementAllocation[]
+  approvalRequest ApprovalRequest?
+
+  @@index([companyId, createdAt])
+  @@index([companyId, productId, status, confirmedAt])
+  @@index([companyId, status])
+}
+
+model StockMovementAllocation {
+  id                 String    @id @default(uuid())
+  movementId         String
+  batchId            String
+  quantityMain       Decimal   @db.Decimal(14, 4)
+  expiryDateSnapshot DateTime?
+
+  movement StockMovement @relation(fields: [movementId], references: [id], onDelete: Cascade)
+  batch    Batch         @relation(fields: [batchId], references: [id])
+
+  @@index([movementId])
+  @@index([batchId])
+}
+
+model ApprovalRequest {
+  id                  String             @id @default(uuid())
+  companyId           String
+  entityType          ApprovalEntityType
+  movementId          String?            @unique
+  inventorySessionId  String?
+  approvalMode        ApprovalMode
+  status              ApprovalStatus     @default(PENDING)
+  requesterId         String
+  reviewerId          String?
+  requestReason       String?
+  reviewReason        String?
+  reviewedAt          DateTime?
+  createdAt           DateTime           @default(now())
+
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  movement         StockMovement?    @relation(fields: [movementId], references: [id], onDelete: Cascade)
+  inventorySession InventorySession? @relation(fields: [inventorySessionId], references: [id], onDelete: Cascade)
+  requester        User              @relation("ApprovalRequester", fields: [requesterId], references: [id])
+  reviewer         User?             @relation("ApprovalReviewer", fields: [reviewerId], references: [id])
+
+  @@index([companyId, status])
+  @@index([companyId, requesterId])
+}
+
+model InventorySession {
+  id           String                 @id @default(uuid())
+  companyId    String
+  code         String
+  title        String
+  blindCount   Boolean                @default(false)
+  status       InventorySessionStatus @default(OPEN)
+  startedAt    DateTime               @default(now())
+  closedAt     DateTime?
+  createdById  String
+  approvedById String?
+  notes        String?
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy        User              @relation("InventoryCreator", fields: [createdById], references: [id])
+  approvedBy       User?             @relation("InventoryApprover", fields: [approvedById], references: [id])
+  items            InventoryItem[]
+  approvalRequests ApprovalRequest[]
+
+  @@unique([companyId, code])
+  @@index([companyId, status])
+}
+
+model InventoryItem {
+  id               String              @id @default(uuid())
+  companyId        String
+  sessionId        String
+  productId        String
+  batchId          String?
+  referenceStock   Decimal             @db.Decimal(14, 4)
+  expectedStock    Decimal             @db.Decimal(14, 4)
+  finalQuantity    Decimal?            @db.Decimal(14, 4)
+  divergenceQty    Decimal?            @db.Decimal(14, 4)
+  divergencePct    Decimal?            @db.Decimal(8, 2)
+  status           InventoryItemStatus @default(PENDING)
+  resolutionReason String?
+  resolvedById     String?
+  resolvedAt       DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  company    Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  session    InventorySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  product    Product          @relation(fields: [productId], references: [id])
+  batch      Batch?           @relation(fields: [batchId], references: [id])
+  resolvedBy User?            @relation("InventoryResolver", fields: [resolvedById], references: [id])
+  counts     InventoryCount[]
+
+  @@unique([sessionId, productId, batchId])
+  @@index([companyId, sessionId, status])
+}
+
+model InventoryCount {
+  id              String   @id @default(uuid())
+  companyId       String
+  inventoryItemId String
+  round           Int
+  countedQuantity Decimal  @db.Decimal(14, 4)
+  expectedAtCount Decimal  @db.Decimal(14, 4)
+  countedById     String
+  countedAt       DateTime @default(now())
+  notes           String?
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  countedBy     User          @relation(fields: [countedById], references: [id])
+
+  @@unique([inventoryItemId, round])
+  @@index([companyId, inventoryItemId])
+}

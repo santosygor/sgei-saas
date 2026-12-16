@@ -1,0 +1,20 @@
+{
+  "name": "sgei-saas",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SGEI - Sistema Web de Gestão de Estoque e Inventário (SaaS Multiempresa)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@sgei/api",
+    "dev:web": "npm run dev --workspace=@sgei/web",
+    "build": "npm run build --workspace=@sgei/shared && npm run build --workspace=@sgei/api && npm run build --workspace=@sgei/web",
+    "test": "npm run test --workspace=@sgei/shared && npm run test --workspace=@sgei/api",
+    "typecheck": "npm run typecheck --workspace=@sgei/shared && npm run typecheck --workspace=@sgei/api && npm run typecheck --workspace=@sgei/web",
+    "db:generate": "npm run db:generate --workspace=@sgei/api",
+    "db:migrate": "npm run db:migrate --workspace=@sgei/api",
+    "db:seed": "npm run db:seed --workspace=@sgei/api"
+  }
+}
