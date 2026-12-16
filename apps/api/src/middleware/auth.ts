@@ -34,15 +34,21 @@ interface JwtPayload {
   jti: string;
 }
 
+export const SESSION_COOKIE_NAME = "sgei_session";
+
 export function authenticate(options: { allowFirstAccess?: boolean } = {}) {
   return async (req: Request, _res: Response, next: NextFunction) => {
     try {
+      const cookieToken = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
       const header = req.headers.authorization;
-      if (!header || !header.startsWith("Bearer ")) {
+      const bearerToken =
+        header && header.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : undefined;
+
+      const token = cookieToken || bearerToken;
+      if (!token) {
         throw new AppError("Token de autenticação não informado", 401, "UNAUTHORIZED");
       }
 
-      const token = header.slice("Bearer ".length).trim();
       let payload: JwtPayload;
       try {
         payload = jwt.verify(token, env.JWT_SECRET) as JwtPayload;

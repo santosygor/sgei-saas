@@ -178,6 +178,7 @@ model User {
   approvedInventories   InventorySession[]       @relation("InventoryApprover")
   resolvedInventoryItems InventoryItem[]         @relation("InventoryResolver")
   inventoryCounts       InventoryCount[]
+  passwordResetTokens   PasswordResetToken[]
 
   @@unique([companyId, email])
   @@index([companyId, status])
@@ -217,6 +218,20 @@ model Session {
 
   @@index([companyId, userId])
   @@index([jti])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  companyId String
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
 }
 
 model PermissionAuditLog {

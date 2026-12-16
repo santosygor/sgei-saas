@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { PermissionCode } from "@sgei/shared";
-import { apiFetch, getStoredToken, setStoredToken } from "./api";
+import { apiFetch } from "./api";
 
 export interface AuthUser {
   id: string;
@@ -22,7 +22,7 @@ interface AuthContextValue {
   loading: boolean;
   hasPermission: (perm: PermissionCode) => boolean;
   hasAnyPermission: (...perms: PermissionCode[]) => boolean;
-  setSession: (token: string, user: AuthUser) => void;
+  setSession: (user: AuthUser) => void;
   refreshMe: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -36,13 +36,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   const refreshMe = useCallback(async () => {
-    const token = getStoredToken();
-    if (!token) {
-      setUser(null);
-      setLoading(false);
-      return;
-    }
-
     try {
       const data = await apiFetch<{ user: AuthUser }>("/auth/me");
       setUser(data.user);
@@ -50,7 +43,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         router.replace("/first-access");
       }
     } catch {
-      setStoredToken(null);
       setUser(null);
     } finally {
       setLoading(false);
@@ -61,8 +53,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refreshMe();
   }, [refreshMe]);
 
-  const setSession = useCallback((token: string, authUser: AuthUser) => {
-    setStoredToken(token);
+  const setSession = useCallback((authUser: AuthUser) => {
     setUser(authUser);
   }, []);
 
@@ -72,7 +63,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignora erro se sessão já estiver expirada
     } finally {
-      setStoredToken(null);
       setUser(null);
       router.push("/login");
     }

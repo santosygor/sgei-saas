@@ -26,6 +26,16 @@ export const changePasswordSchema = z.object({
   newPassword: z.string().min(8, "Nova senha deve ter ao menos 8 caracteres").max(100),
 });
 
+export const forgotPasswordSchema = z.object({
+  companyCode: z.string().min(2, "Identificador da empresa obrigatório").trim().toLowerCase(),
+  email: z.string().email("E-mail inválido").trim().toLowerCase(),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(16, "Token inválido"),
+  newPassword: z.string().min(8, "Nova senha deve ter ao menos 8 caracteres").max(100),
+});
+
 export const createUserSchema = z.object({
   name: z.string().min(2).max(120),
   email: z.string().email().trim().toLowerCase(),

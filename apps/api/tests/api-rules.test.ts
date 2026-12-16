@@ -1,11 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import request from "supertest";
 import jwt from "jsonwebtoken";
+import bcrypt from "bcryptjs";
 import { PERMISSIONS } from "@sgei/shared";
 import { env } from "../src/config/env";
 
 // Mock estruturado do Prisma Client para validar endpoints Express, RBAC, isolamento multiempresa, FEFO e aprovações sem exigir Postgres ativo
 const mockState = {
+  companies: new Map<string, any>(),
+  users: new Map<string, any>(),
+  resetTokens: new Map<string, any>(),
   sessions: new Map<string, any>(),
   products: new Map<string, any>(),
   batches: new Map<string, any>(),
@@ -16,14 +20,84 @@ const mockState = {
 
 vi.mock("../src/config/prisma", () => {
   const prismaMock: any = {
+    company: {
+      findUnique: vi.fn(async ({ where }: any) => {
+        if (where.code) {
+          return Array.from(mockState.companies.values()).find((c) => c.code === where.code) ?? null;
+        }
+        return mockState.companies.get(where.id) ?? null;
+      }),
+    },
+    user: {
+      findUnique: vi.fn(async ({ where }: any) => {
+        if (where.companyId_email) {
+          return (
+            Array.from(mockState.users.values()).find(
+              (u) =>
+                u.companyId === where.companyId_email.companyId &&
+                u.email === where.companyId_email.email
+            ) ?? null
+          );
+        }
+        return mockState.users.get(where.id) ?? null;
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const u = mockState.users.get(where.id);
+        if (u) Object.assign(u, data);
+        return u;
+      }),
+    },
+    passwordResetToken: {
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        for (const t of mockState.resetTokens.values()) {
+          if (t.userId === where.userId && t.usedAt === null) {
+            Object.assign(t, data);
+          }
+        }
+        return { count: 1 };
+      }),
+      create: vi.fn(async ({ data }: any) => {
+        const t = { id: `rst-${mockState.resetTokens.size + 1}`, createdAt: new Date(), usedAt: null, ...data };
+        mockState.resetTokens.set(t.tokenHash, t);
+        return t;
+      }),
+      findUnique: vi.fn(async ({ where }: any) => {
+        const t = mockState.resetTokens.get(where.tokenHash);
+        if (!t) return null;
+        return { ...t, user: mockState.users.get(t.userId) };
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        for (const t of mockState.resetTokens.values()) {
+          if (t.id === where.id) {
+            Object.assign(t, data);
+            return t;
+          }
+        }
+        return null;
+      }),
+    },
     session: {
       findUnique: vi.fn(async ({ where }: any) => mockState.sessions.get(where.jti) ?? null),
+      create: vi.fn(async ({ data }: any) => {
+        const s = { id: `sess-${data.jti}`, revokedAt: null, ...data };
+        mockState.sessions.set(s.jti, s);
+        return s;
+      }),
       update: vi.fn(async ({ where, data }: any) => {
         const s = mockState.sessions.get(where.jti);
         if (s) Object.assign(s, data);
         return s;
       }),
-      updateMany: vi.fn(async () => ({ count: 1 })),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const s of mockState.sessions.values()) {
+          if (s.userId === where.userId && s.revokedAt === null) {
+            Object.assign(s, data);
+            count += 1;
+          }
+        }
+        return { count };
+      }),
     },
     product: {
       findFirst: vi.fn(async ({ where, include }: any) => {
@@ -216,6 +290,9 @@ describe("SGEI API - Regras de Segurança, Multiempresa, Estoque, FEFO e Aprova�
   const validBatchId = "44444444-4444-4444-8444-444444444444";
 
   beforeEach(() => {
+    mockState.companies.clear();
+    mockState.users.clear();
+    mockState.resetTokens.clear();
     mockState.sessions.clear();
     mockState.products.clear();
     mockState.batches.clear();
@@ -500,5 +577,89 @@ describe("SGEI API - Regras de Segurança, Multiempresa, Estoque, FEFO e Aprova�
     expect(batchRes.status).toBe(201);
     expect(batchRes.body.movements).toHaveLength(2);
     expect(mockState.products.get(prodId).currentStock).toBe(35);
+  });
+
+  it("autentica via cookie HttpOnly e executa recuperação de senha com revogação de sessões e rate limit", async () => {
+    const passHash = await bcrypt.hash("SenhaAntiga123", 10);
+    mockState.companies.set("comp-a", {
+      id: "comp-a",
+      code: "farmacia-saude",
+      name: "Farmácia Saúde",
+      isActive: true,
+    });
+    mockState.users.set("u-auth", {
+      id: "u-auth",
+      companyId: "comp-a",
+      roleId: "role-1",
+      name: "Operador Auth",
+      email: "auth@saude.com",
+      passwordHash: passHash,
+      status: "ACTIVE",
+      mustChangePassword: false,
+      role: { id: "role-1", name: "Operacional", permissions: [{ permissionCode: PERMISSIONS.PRODUCTS_VIEW }] },
+      permissionOverrides: [],
+    });
+
+    // 1. Login emite cookie HttpOnly e não retorna token exposto para localStorage
+    const loginRes = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ companyCode: "farmacia-saude", email: "auth@saude.com", password: "SenhaAntiga123" });
+
+    expect(loginRes.status).toBe(200);
+    const setCookieHeader = loginRes.headers["set-cookie"] as unknown as string[];
+    expect(setCookieHeader?.[0]).toContain("sgei_session=");
+    expect(setCookieHeader?.[0]).toContain("HttpOnly");
+
+    // Prepara sessão completa no mock para o middleware /me ler via cookie
+    const createdSess = Array.from(mockState.sessions.values())[0];
+    createdSess.user = {
+      ...mockState.users.get("u-auth"),
+      company: mockState.companies.get("comp-a"),
+    };
+
+    const meRes = await request(app)
+      .get("/api/v1/auth/me")
+      .set("Cookie", setCookieHeader);
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.user.email).toBe("auth@saude.com");
+
+    // 2. Recuperação de senha
+    const prevNodeEnv = env.NODE_ENV;
+    env.NODE_ENV = "development";
+    const forgotRes = await request(app)
+      .post("/api/v1/auth/forgot-password")
+      .send({ companyCode: "farmacia-saude", email: "auth@saude.com" });
+    env.NODE_ENV = prevNodeEnv;
+
+    expect(forgotRes.status).toBe(200);
+    expect(forgotRes.body.devResetUrl).toContain("token=");
+    const resetToken = new URL(forgotRes.body.devResetUrl).searchParams.get("token");
+
+    const resetRes = await request(app)
+      .post("/api/v1/auth/reset-password")
+      .send({ token: resetToken, newPassword: "NovaSenhaSegura123" });
+    expect(resetRes.status).toBe(200);
+
+    // Sessão antiga deve estar revogada e token não pode ser reutilizado
+    expect(createdSess.revokedAt).not.toBeNull();
+    const reuseRes = await request(app)
+      .post("/api/v1/auth/reset-password")
+      .send({ token: resetToken, newPassword: "OutraSenha123" });
+    expect(reuseRes.status).toBe(400);
+    expect(reuseRes.body.error.code).toBe("INVALID_RESET_TOKEN");
+
+    // 3. Rate limit após exceder tentativas de login
+    let rateLimited = false;
+    for (let i = 0; i < 16; i += 1) {
+      const attempt = await request(app)
+        .post("/api/v1/auth/login")
+        .send({ companyCode: "farmacia-saude", email: "auth@saude.com", password: "errada" });
+      if (attempt.status === 429) {
+        rateLimited = true;
+        expect(attempt.body.error.code).toBe("RATE_LIMITED");
+        break;
+      }
+    }
+    expect(rateLimited).toBe(true);
   });
 });

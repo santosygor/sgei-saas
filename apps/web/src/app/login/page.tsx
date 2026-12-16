@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Building2, KeyRound, ShieldCheck, CheckCircle2, Mail } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api";
@@ -30,11 +31,11 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ token: string; user: AuthUser }>("/auth/login", {
+      const res = await apiFetch<{ user: AuthUser }>("/auth/login", {
         method: "POST",
         body: JSON.stringify({ companyCode, email, password }),
       });
-      setSession(res.token, res.user);
+      setSession(res.user);
       if (res.user.mustChangePassword) {
         router.push("/first-access");
       } else {
@@ -52,7 +53,7 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ token: string; user: AuthUser }>("/auth/register-company", {
+      const res = await apiFetch<{ user: AuthUser }>("/auth/register-company", {
         method: "POST",
         body: JSON.stringify({
           companyName: regCompanyName,
@@ -63,7 +64,7 @@ export default function LoginPage() {
           adminPassword: regAdminPassword,
         }),
       });
-      setSession(res.token, res.user);
+      setSession(res.user);
       router.push("/inicio");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Falha ao cadastrar empresa");
@@ -227,9 +228,17 @@ export default function LoginPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                  Senha
-                </label>
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                    Senha
+                  </label>
+                  <Link
+                    href="/forgot-password"
+                    className="text-xs font-semibold text-emerald-700 hover:underline"
+                  >
+                    Esqueci minha senha
+                  </Link>
+                </div>
                 <div className="relative mt-1.5">
                   <KeyRound className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
                   <input

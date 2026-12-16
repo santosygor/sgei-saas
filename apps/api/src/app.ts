@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import { env } from "./config/env";
 import { errorHandler } from "./middleware/errorHandler";
@@ -26,6 +27,7 @@ export function createApp() {
       credentials: true,
     })
   );
+  app.use(cookieParser());
   app.use(express.json({ limit: "2mb" }));
 
   app.get("/health", (_req, res) => {

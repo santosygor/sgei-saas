@@ -1,17 +1,25 @@
-import { Router } from "express";
+import { Router, Response } from "express";
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import jwt, { SignOptions } from "jsonwebtoken";
 import {
   DEFAULT_ROLE_TEMPLATES,
   changePasswordSchema,
+  forgotPasswordSchema,
   loginSchema,
   registerCompanySchema,
+  resetPasswordSchema,
   resolveEffectivePermissions,
 } from "@sgei/shared";
 import { prisma } from "../../config/prisma";
 import { env } from "../../config/env";
-import { authenticate } from "../../middleware/auth";
+import { SESSION_COOKIE_NAME, authenticate } from "../../middleware/auth";
+import {
+  loginRateLimiter,
+  passwordResetRateLimiter,
+  registerCompanyRateLimiter,
+} from "../../middleware/rateLimit";
+import { sendPasswordResetEmail } from "../../services/mail.service";
 import { AppError } from "../../utils/errors";
 import { asyncHandler, validateBody } from "../../utils/http";
 
@@ -24,8 +32,32 @@ function signToken(userId: string, companyId: string, jti: string) {
   return jwt.sign({ sub: userId, companyId, jti }, env.JWT_SECRET, options);
 }
 
+function setSessionCookie(res: Response, token: string) {
+  res.cookie(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 8 * 60 * 60 * 1000,
+  });
+}
+
+function clearSessionCookie(res: Response) {
+  res.clearCookie(SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.NODE_ENV === "production",
+    path: "/",
+  });
+}
+
+function hashResetToken(rawToken: string): string {
+  return crypto.createHash("sha256").update(rawToken).digest("hex");
+}
+
 authRouter.post(
   "/register-company",
+  registerCompanyRateLimiter,
   asyncHandler(async (req, res) => {
     const data = validateBody(registerCompanySchema, req.body);
 
@@ -109,9 +141,9 @@ authRouter.post(
     });
 
     const token = signToken(result.adminUser.id, result.company.id, result.jti);
+    setSessionCookie(res, token);
 
     res.status(201).json({
-      token,
       user: {
         id: result.adminUser.id,
         name: result.adminUser.name,
@@ -129,6 +161,7 @@ authRouter.post(
 
 authRouter.post(
   "/login",
+  loginRateLimiter,
   asyncHandler(async (req, res) => {
     const data = validateBody(loginSchema, req.body);
 
@@ -181,13 +214,14 @@ authRouter.post(
     });
 
     const token = signToken(user.id, company.id, jti);
+    setSessionCookie(res, token);
+
     const permissions = resolveEffectivePermissions(
       user.role.permissions.map((p) => p.permissionCode),
       user.permissionOverrides.map((o) => ({ permissionCode: o.permissionCode, effect: o.effect }))
     );
 
     res.json({
-      token,
       user: {
         id: user.id,
         name: user.name,
@@ -200,6 +234,116 @@ authRouter.post(
         permissions,
       },
     });
+  })
+);
+
+authRouter.post(
+  "/forgot-password",
+  passwordResetRateLimiter,
+  asyncHandler(async (req, res) => {
+    const data = validateBody(forgotPasswordSchema, req.body);
+
+    const genericMessage =
+      "Se os dados estiverem corretos, você receberá as instruções para redefinir sua senha.";
+
+    const company = await prisma.company.findUnique({ where: { code: data.companyCode } });
+    if (!company || !company.isActive) {
+      return res.json({ message: genericMessage });
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { companyId_email: { companyId: company.id, email: data.email } },
+    });
+
+    if (!user || user.status !== "ACTIVE") {
+      return res.json({ message: genericMessage });
+    }
+
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const tokenHash = hashResetToken(rawToken);
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.passwordResetToken.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+
+      await tx.passwordResetToken.create({
+        data: {
+          companyId: company.id,
+          userId: user.id,
+          tokenHash,
+          expiresAt,
+        },
+      });
+    });
+
+    const resetUrl = `${env.APP_URL}/reset-password?token=${rawToken}`;
+    await sendPasswordResetEmail({
+      to: user.email,
+      userName: user.name,
+      companyName: company.name,
+      resetUrl,
+    });
+
+    res.json({
+      message: genericMessage,
+      ...(env.NODE_ENV === "development" ? { devResetUrl: resetUrl } : {}),
+    });
+  })
+);
+
+authRouter.post(
+  "/reset-password",
+  passwordResetRateLimiter,
+  asyncHandler(async (req, res) => {
+    const data = validateBody(resetPasswordSchema, req.body);
+    const tokenHash = hashResetToken(data.token);
+
+    const resetRecord = await prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+
+    if (
+      !resetRecord ||
+      resetRecord.usedAt !== null ||
+      resetRecord.expiresAt < new Date() ||
+      resetRecord.user.status !== "ACTIVE"
+    ) {
+      throw new AppError(
+        "Link de redefinição inválido ou expirado. Solicite um novo.",
+        400,
+        "INVALID_RESET_TOKEN"
+      );
+    }
+
+    const newHash = await bcrypt.hash(data.newPassword, 10);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: resetRecord.userId },
+        data: {
+          passwordHash: newHash,
+          mustChangePassword: false,
+        },
+      });
+
+      await tx.passwordResetToken.update({
+        where: { id: resetRecord.id },
+        data: { usedAt: new Date() },
+      });
+
+      // Revoga todas as sessões ativas após troca por recuperação
+      await tx.session.updateMany({
+        where: { userId: resetRecord.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    });
+
+    clearSessionCookie(res);
+    res.json({ message: "Senha redefinida com sucesso. Faça login com a nova senha." });
   })
 );
 
@@ -258,6 +402,7 @@ authRouter.post(
       where: { jti: req.auth!.jti },
       data: { revokedAt: new Date() },
     });
+    clearSessionCookie(res);
     res.json({ message: "Sessão encerrada com sucesso" });
   })
 );
