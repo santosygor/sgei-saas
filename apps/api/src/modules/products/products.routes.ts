@@ -3,6 +3,8 @@ import {
   PERMISSIONS,
   computeReplenishmentSuggestion,
   createProductSchema,
+  importProductsSchema,
+  isBatchExpired,
   roundQty,
   unitConversionSchema,
   updateProductSchema,
@@ -239,6 +241,244 @@ productsRouter.get(
         })),
       },
     });
+  })
+);
+
+productsRouter.post(
+  "/import",
+  requirePermission(PERMISSIONS.PRODUCTS_MANAGE),
+  asyncHandler(async (req, res) => {
+    const data = validateBody(importProductsSchema, req.body);
+    const auth = req.auth!;
+    const companyId = auth.companyId;
+
+    const hasInitialStock = data.items.some((item) => item.initialStock > 0);
+    if (hasInitialStock && !auth.permissions.includes(PERMISSIONS.STOCK_INBOUND)) {
+      throw new AppError(
+        "Permissão stock.inbound necessária para importar produtos com saldo inicial",
+        403,
+        "FORBIDDEN",
+        { required: PERMISSIONS.STOCK_INBOUND }
+      );
+    }
+
+    // Valida duplicidade interna na própria planilha antes de abrir transação
+    const seenSkus = new Set<string>();
+    const seenBarcodes = new Set<string>();
+    for (const item of data.items) {
+      const skuKey = item.sku.trim().toLowerCase();
+      if (seenSkus.has(skuKey)) {
+        throw new AppError(`SKU duplicado na planilha: ${item.sku}`, 400, "DUPLICATE_SKU_IN_CSV");
+      }
+      seenSkus.add(skuKey);
+
+      const cleanBarcode = item.barcode?.trim() || null;
+      if (cleanBarcode) {
+        const bKey = cleanBarcode.toLowerCase();
+        if (seenBarcodes.has(bKey)) {
+          throw new AppError(
+            `Código de barras duplicado na planilha: ${cleanBarcode}`,
+            400,
+            "DUPLICATE_BARCODE_IN_CSV"
+          );
+        }
+        seenBarcodes.add(bKey);
+      }
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const existingCategories = await tx.category.findMany({ where: { companyId } });
+      const categoryMap = new Map(
+        existingCategories.map((c) => [c.name.trim().toLowerCase(), c.id])
+      );
+
+      const existingProducts = await tx.product.findMany({ where: { companyId } });
+      const skuMap = new Map(existingProducts.map((p) => [p.sku.trim().toLowerCase(), p]));
+      const barcodeMap = new Map(
+        existingProducts
+          .filter((p) => p.barcode)
+          .map((p) => [p.barcode!.trim().toLowerCase(), p])
+      );
+
+      let created = 0;
+      let updated = 0;
+      let skipped = 0;
+      let movementsCreated = 0;
+      const now = new Date();
+
+      for (const item of data.items) {
+        const skuTrimmed = item.sku.trim();
+        const skuKey = skuTrimmed.toLowerCase();
+        const cleanBarcode = item.barcode?.trim() || null;
+        const requiresExpiry = item.requiresExpiry;
+        const requiresBatch = requiresExpiry ? true : item.requiresBatch;
+
+        let parsedExpiry: Date | null = null;
+        if (item.expiryDate) {
+          parsedExpiry = new Date(item.expiryDate);
+          if (Number.isNaN(parsedExpiry.getTime())) {
+            throw new AppError(
+              `Data de validade inválida para o SKU ${skuTrimmed}`,
+              400,
+              "INVALID_EXPIRY_DATE"
+            );
+          }
+        }
+
+        if (item.initialStock > 0 && requiresBatch && !item.batchNumber?.trim()) {
+          throw new AppError(
+            `SKU ${skuTrimmed} exige lote para registrar saldo inicial`,
+            400,
+            "BATCH_REQUIRED"
+          );
+        }
+        if (item.initialStock > 0 && requiresExpiry && !parsedExpiry) {
+          throw new AppError(
+            `SKU ${skuTrimmed} exige data de validade para registrar saldo inicial`,
+            400,
+            "EXPIRY_REQUIRED"
+          );
+        }
+
+        let categoryId: string | null = null;
+        if (item.category?.trim()) {
+          const catName = item.category.trim();
+          const catKey = catName.toLowerCase();
+          if (categoryMap.has(catKey)) {
+            categoryId = categoryMap.get(catKey)!;
+          } else {
+            const createdCat = await tx.category.create({
+              data: { companyId, name: catName },
+            });
+            categoryId = createdCat.id;
+            categoryMap.set(catKey, createdCat.id);
+          }
+        }
+
+        const existing = skuMap.get(skuKey);
+        if (existing) {
+          if (data.onConflict === "SKIP") {
+            skipped += 1;
+            continue;
+          }
+
+          if (cleanBarcode) {
+            const ownerOfBarcode = barcodeMap.get(cleanBarcode.toLowerCase());
+            if (ownerOfBarcode && ownerOfBarcode.id !== existing.id) {
+              throw new AppError(
+                `EAN ${cleanBarcode} já pertence ao produto ${ownerOfBarcode.sku}`,
+                409,
+                "BARCODE_EXISTS"
+              );
+            }
+          }
+
+          await tx.product.update({
+            where: { id: existing.id },
+            data: {
+              name: item.name.trim(),
+              barcode: cleanBarcode,
+              categoryId: categoryId ?? existing.categoryId,
+              mainUnit: item.mainUnit,
+              minStock: item.minStock,
+              costPrice: item.costPrice,
+              requiresBatch,
+              requiresExpiry,
+              isActive: true,
+              archivedAt: null,
+            },
+          });
+          updated += 1;
+          continue;
+        }
+
+        if (cleanBarcode && barcodeMap.has(cleanBarcode.toLowerCase())) {
+          const owner = barcodeMap.get(cleanBarcode.toLowerCase())!;
+          throw new AppError(
+            `EAN ${cleanBarcode} já pertence ao produto ${owner.sku}`,
+            409,
+            "BARCODE_EXISTS"
+          );
+        }
+
+        const initialQty = roundQty(item.initialStock, 4);
+        const createdProduct = await tx.product.create({
+          data: {
+            companyId,
+            categoryId,
+            sku: skuTrimmed,
+            barcode: cleanBarcode,
+            name: item.name.trim(),
+            mainUnit: item.mainUnit,
+            minStock: item.minStock,
+            currentStock: initialQty,
+            costPrice: item.costPrice,
+            requiresBatch,
+            requiresExpiry,
+          },
+        });
+
+        skuMap.set(skuKey, createdProduct);
+        if (cleanBarcode) {
+          barcodeMap.set(cleanBarcode.toLowerCase(), createdProduct);
+        }
+
+        if (initialQty > 0) {
+          let batchId: string | null = null;
+          if (requiresBatch && item.batchNumber?.trim()) {
+            const createdBatch = await tx.batch.create({
+              data: {
+                companyId,
+                productId: createdProduct.id,
+                batchNumber: item.batchNumber.trim(),
+                expiryDate: parsedExpiry,
+                quantity: initialQty,
+                status: isBatchExpired(parsedExpiry, now) ? "EXPIRED" : "ACTIVE",
+              },
+            });
+            batchId = createdBatch.id;
+          }
+
+          const mov = await tx.stockMovement.create({
+            data: {
+              companyId,
+              productId: createdProduct.id,
+              batchId,
+              type: "INBOUND",
+              status: "CONFIRMED",
+              originalUnit: item.mainUnit,
+              originalQuantity: initialQty,
+              conversionFactorUsed: 1,
+              quantityMain: initialQty,
+              unitCost: item.costPrice,
+              reason: "Saldo inicial via importação CSV",
+              requestedById: auth.userId,
+              confirmedById: auth.userId,
+              confirmedAt: now,
+            },
+          });
+
+          if (batchId) {
+            await tx.stockMovementAllocation.create({
+              data: {
+                movementId: mov.id,
+                batchId,
+                quantityMain: initialQty,
+                expiryDateSnapshot: parsedExpiry,
+              },
+            });
+          }
+
+          movementsCreated += 1;
+        }
+
+        created += 1;
+      }
+
+      return { created, updated, skipped, movementsCreated };
+    });
+
+    res.status(201).json({ summary: result });
   })
 );
 

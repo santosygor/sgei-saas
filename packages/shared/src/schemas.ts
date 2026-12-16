@@ -91,6 +91,26 @@ export const updateProductSchema = createProductSchema.partial().extend({
   isActive: z.boolean().optional(),
 });
 
+export const importProductItemSchema = z.object({
+  sku: z.string().min(1, "SKU obrigatório").max(50),
+  barcode: z.string().max(40).optional().nullable(),
+  name: z.string().min(2, "Nome obrigatório").max(160),
+  category: z.string().max(80).optional().nullable(),
+  mainUnit: z.string().min(1).max(20).toUpperCase().default("UN"),
+  minStock: z.number().min(0).default(0),
+  costPrice: z.number().min(0).default(0),
+  requiresBatch: z.boolean().default(false),
+  requiresExpiry: z.boolean().default(false),
+  initialStock: z.number().min(0).default(0),
+  batchNumber: z.string().max(60).optional().nullable(),
+  expiryDate: z.string().optional().nullable(),
+});
+
+export const importProductsSchema = z.object({
+  onConflict: z.enum(["SKIP", "UPDATE"]).default("SKIP"),
+  items: z.array(importProductItemSchema).min(1, "Informe ao menos 1 produto").max(1000),
+});
+
 export const unitConversionSchema = z.object({
   unitCode: z.string().min(1).max(20).toUpperCase(),
   unitName: z.string().min(1).max(60),

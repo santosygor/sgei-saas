@@ -11,6 +11,7 @@ const mockState = {
   users: new Map<string, any>(),
   resetTokens: new Map<string, any>(),
   sessions: new Map<string, any>(),
+  categories: new Map<string, any>(),
   products: new Map<string, any>(),
   batches: new Map<string, any>(),
   rules: new Map<string, any>(),
@@ -99,7 +100,25 @@ vi.mock("../src/config/prisma", () => {
         return { count };
       }),
     },
+    category: {
+      findMany: vi.fn(async ({ where }: any) =>
+        Array.from(mockState.categories.values()).filter((c) => c.companyId === where.companyId)
+      ),
+      create: vi.fn(async ({ data }: any) => {
+        const c = { id: `cat-${mockState.categories.size + 1}`, ...data };
+        mockState.categories.set(c.id, c);
+        return c;
+      }),
+    },
     product: {
+      findMany: vi.fn(async ({ where }: any) =>
+        Array.from(mockState.products.values()).filter((p) => p.companyId === where.companyId)
+      ),
+      create: vi.fn(async ({ data }: any) => {
+        const p = { id: `prod-${mockState.products.size + 1}`, createdAt: new Date(), isActive: true, ...data };
+        mockState.products.set(p.id, p);
+        return p;
+      }),
       findFirst: vi.fn(async ({ where, include }: any) => {
         const p = mockState.products.get(where.id);
         if (!p) return null;
@@ -294,6 +313,7 @@ describe("SGEI API - Regras de SeguranÃ§a, Multiempresa, Estoque, FEFO e AprovaÃ
     mockState.users.clear();
     mockState.resetTokens.clear();
     mockState.sessions.clear();
+    mockState.categories.clear();
     mockState.products.clear();
     mockState.batches.clear();
     mockState.rules.clear();
@@ -661,5 +681,78 @@ describe("SGEI API - Regras de SeguranÃ§a, Multiempresa, Estoque, FEFO e AprovaÃ
       }
     }
     expect(rateLimited).toBe(true);
+  });
+
+  it("importa produtos via CSV criando categorias, lotes e movimento inicial com checagem de RBAC", async () => {
+    const tokenSemInbound = registerSession({
+      userId: "u-cat",
+      companyId: "comp-a",
+      jti: "jti-imp-1",
+      permissions: [PERMISSIONS.PRODUCTS_MANAGE],
+    });
+
+    const forbiddenRes = await request(app)
+      .post("/api/v1/products/import")
+      .set("Authorization", `Bearer ${tokenSemInbound}`)
+      .send({
+        onConflict: "SKIP",
+        items: [
+          {
+            sku: "NEW-01",
+            name: "Produto Com Saldo",
+            mainUnit: "UN",
+            initialStock: 10,
+          },
+        ],
+      });
+
+    expect(forbiddenRes.status).toBe(403);
+
+    const tokenFull = registerSession({
+      userId: "u-imp",
+      companyId: "comp-a",
+      jti: "jti-imp-2",
+      permissions: [PERMISSIONS.PRODUCTS_MANAGE, PERMISSIONS.STOCK_INBOUND],
+    });
+
+    const importRes = await request(app)
+      .post("/api/v1/products/import")
+      .set("Authorization", `Bearer ${tokenFull}`)
+      .send({
+        onConflict: "SKIP",
+        items: [
+          {
+            sku: "MED-01", // jÃ¡ existe no beforeEach -> deve pular
+            name: "Duplicado",
+            mainUnit: "COMP",
+            initialStock: 0,
+          },
+          {
+            sku: "NEW-02",
+            barcode: "7895556667778",
+            name: "Vitamina C 1g",
+            category: "Vitaminas",
+            mainUnit: "CX",
+            minStock: 5,
+            costPrice: 12.5,
+            requiresBatch: true,
+            requiresExpiry: true,
+            initialStock: 20,
+            batchNumber: "LOTE-VIT-1",
+            expiryDate: "2028-05-10",
+          },
+        ],
+      });
+
+    expect(importRes.status).toBe(201);
+    expect(importRes.body.summary).toEqual({
+      created: 1,
+      updated: 0,
+      skipped: 1,
+      movementsCreated: 1,
+    });
+    expect(mockState.categories.size).toBe(1);
+    expect(mockState.movements.size).toBe(1);
+    expect(mockState.batches.size).toBe(3);
   });
 });

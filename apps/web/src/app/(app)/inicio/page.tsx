@@ -16,6 +16,7 @@ import {
   Settings,
   ArrowRight,
   Search,
+  FileSpreadsheet,
 } from "lucide-react";
 import { PERMISSIONS, PermissionCode } from "@sgei/shared";
 import { apiFetch } from "@/lib/api";
@@ -135,6 +136,14 @@ export default function InicioPage() {
           anyPermissions: [PERMISSIONS.PRODUCTS_VIEW, PERMISSIONS.STOCK_VIEW],
           badge: counts.lowOrOut > 0 ? `${counts.lowOrOut} baixo/zerado` : null,
           badgeTone: "rose",
+        },
+        {
+          href: "/products?tab=import",
+          title: "Importar Planilha CSV",
+          description: "Cadastrar produtos e saldos iniciais em massa via arquivo Excel/CSV.",
+          icon: FileSpreadsheet,
+          accent: "bg-teal-50 text-teal-700",
+          anyPermissions: [PERMISSIONS.PRODUCTS_MANAGE],
         },
         {
           href: "/suppliers",

@@ -3,8 +3,8 @@
 import React, { Suspense, useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Plus, Scale, Tag, Download, ShoppingCart, ArrowDownCircle, ArrowUpCircle } from "lucide-react";
-import { PERMISSIONS } from "@sgei/shared";
+import { Plus, Scale, Tag, Download, ShoppingCart, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, Upload } from "lucide-react";
+import { PERMISSIONS, parseProductsCsv, ParsedCsvProductRow, CsvParseIssue } from "@sgei/shared";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { downloadCsv } from "@/lib/csv";
@@ -16,8 +16,12 @@ function ProductsContent() {
   const canCategories = hasPermission(PERMISSIONS.CATEGORIES_MANAGE);
   const searchParams = useSearchParams();
 
-  const [tab, setTab] = useState<"catalog" | "replenishment">(
-    searchParams.get("tab") === "replenishment" ? "replenishment" : "catalog"
+  const [tab, setTab] = useState<"catalog" | "replenishment" | "import">(
+    searchParams.get("tab") === "replenishment"
+      ? "replenishment"
+      : searchParams.get("tab") === "import"
+        ? "import"
+        : "catalog"
   );
   const [products, setProducts] = useState<any[]>([]);
   const [replenishment, setReplenishment] = useState<any[]>([]);
@@ -46,6 +50,13 @@ function ProductsContent() {
   const [unitName, setUnitName] = useState("");
   const [factorToMain, setFactorToMain] = useState("10");
 
+  // Estado do Importador CSV
+  const [csvRaw, setCsvRaw] = useState("");
+  const [parsedRows, setParsedRows] = useState<ParsedCsvProductRow[]>([]);
+  const [parseIssues, setParseIssues] = useState<CsvParseIssue[]>([]);
+  const [onConflict, setOnConflict] = useState<"SKIP" | "UPDATE">("SKIP");
+  const [importing, setImporting] = useState(false);
+
   const loadData = useCallback(async () => {
     try {
       const [prodRes, catRes, repRes] = await Promise.all([
@@ -64,6 +75,7 @@ function ProductsContent() {
   useEffect(() => {
     const pTab = searchParams.get("tab");
     if (pTab === "replenishment") setTab("replenishment");
+    else if (pTab === "import") setTab("import");
     else if (pTab === "catalog") setTab("catalog");
   }, [searchParams]);
 
@@ -150,6 +162,83 @@ function ProductsContent() {
     }
   }
 
+  function handleCsvTextChange(text: string) {
+    setCsvRaw(text);
+    if (!text.trim()) {
+      setParsedRows([]);
+      setParseIssues([]);
+      return;
+    }
+    const result = parseProductsCsv(text);
+    setParsedRows(result.rows);
+    setParseIssues(result.issues);
+  }
+
+  function handleCsvFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      handleCsvTextChange(String(reader.result ?? ""));
+    };
+    reader.readAsText(file, "UTF-8");
+  }
+
+  function downloadTemplateCsv() {
+    downloadCsv(
+      "modelo-importacao-sgei.csv",
+      [
+        "SKU",
+        "EAN",
+        "Nome",
+        "Categoria",
+        "Unidade",
+        "Estoque Minimo",
+        "Custo",
+        "Controla Lote",
+        "Controla Validade",
+        "Saldo Inicial",
+        "Numero Lote",
+        "Data Validade",
+      ],
+      [
+        ["MED-101", "7891112223334", "Amoxicilina 500mg c/ 21", "Medicamentos", "CX", "15", "18,90", "Sim", "Sim", "40", "L-AMX-26", "31/12/2027"],
+        ["HIG-202", "7894445556667", "Escova Dental Macia", "Higiene e Cuidados", "UN", "20", "6,50", "Nao", "Nao", "50", "", ""],
+      ]
+    );
+  }
+
+  async function handleConfirmImport() {
+    if (parsedRows.length === 0) return;
+    setError(null);
+    setSuccess(null);
+    setImporting(true);
+    try {
+      const res = await apiFetch<{
+        summary: { created: number; updated: number; skipped: number; movementsCreated: number };
+      }>("/products/import", {
+        method: "POST",
+        body: JSON.stringify({
+          onConflict,
+          items: parsedRows.map(({ lineNumber: _ln, ...rest }) => rest),
+        }),
+      });
+      const s = res.summary;
+      setSuccess(
+        `Importação concluída: ${s.created} criado(s), ${s.updated} atualizado(s), ${s.skipped} ignorado(s) e ${s.movementsCreated} entrada(s) inicial(is) registrada(s).`
+      );
+      setCsvRaw("");
+      setParsedRows([]);
+      setParseIssues([]);
+      setTab("catalog");
+      loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao importar planilha");
+    } finally {
+      setImporting(false);
+    }
+  }
+
   function exportReplenishmentCsv() {
     downloadCsv(
       "sugestao-reposicao-sgei.csv",
@@ -217,6 +306,17 @@ function ProductsContent() {
               <ShoppingCart className="h-3.5 w-3.5" />
               Sugestão de Reposição ({criticalCount})
             </button>
+            {canManage && (
+              <button
+                onClick={() => setTab("import")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  tab === "import" ? "bg-emerald-600 text-white" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                Importar CSV
+              </button>
+            )}
           </div>
 
           {tab === "catalog" && (
@@ -234,7 +334,142 @@ function ProductsContent() {
       {error && <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-sm text-rose-700">{error}</div>}
       {success && <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-700">{success}</div>}
 
-      {tab === "replenishment" ? (
+      {tab === "import" ? (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 space-y-4 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
+                  Importação em Massa de Catálogo e Saldo Inicial
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Suba uma planilha <code>.csv</code> (separada por <code>;</code> ou <code>,</code>). Categorias novas são criadas automaticamente e produtos novos com saldo inicial geram entrada auditada (<code>INBOUND</code>).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={downloadTemplateCsv}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition"
+              >
+                <Download className="h-3.5 w-3.5" /> Baixar Planilha Modelo (.csv)
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <label className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-6 text-center cursor-pointer hover:border-emerald-400 hover:bg-emerald-50/30 transition">
+                <Upload className="h-6 w-6 text-emerald-600 mb-2" />
+                <span className="text-sm font-semibold text-slate-800">
+                  Selecionar arquivo .csv do computador
+                </span>
+                <span className="mt-1 text-xs text-slate-500">
+                  Compatível com exportação do Excel (UTF-8 / ponto-e-vírgula)
+                </span>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={handleCsvFileUpload}
+                  className="hidden"
+                />
+              </label>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Ou cole o conteúdo CSV diretamente aqui:
+                </label>
+                <textarea
+                  rows={4}
+                  value={csvRaw}
+                  onChange={(e) => handleCsvTextChange(e.target.value)}
+                  placeholder="SKU;EAN;Nome;Categoria;Unidade;Estoque Minimo;Custo;Controla Lote;Controla Validade;Saldo Inicial;Numero Lote;Data Validade"
+                  className="w-full rounded-xl border border-slate-300 p-3 text-xs font-mono focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                />
+              </div>
+            </div>
+
+            {parseIssues.length > 0 && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 space-y-1">
+                <div className="font-bold">Linhas com inconsistência ({parseIssues.length}):</div>
+                {parseIssues.map((iss, i) => (
+                  <div key={i}>
+                    • Linha {iss.lineNumber}: {iss.message}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {parsedRows.length > 0 && (
+              <div className="space-y-3 pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs font-semibold text-slate-700">
+                    {parsedRows.length} produto(s) pronto(s) para importar
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <select
+                      value={onConflict}
+                      onChange={(e) => setOnConflict(e.target.value as "SKIP" | "UPDATE")}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium"
+                    >
+                      <option value="SKIP">Se SKU já existir: Pular</option>
+                      <option value="UPDATE">Se SKU já existir: Atualizar cadastro</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={importing || parseIssues.length > 0}
+                      onClick={handleConfirmImport}
+                      className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 transition"
+                    >
+                      {importing
+                        ? "Importando..."
+                        : `Confirmar Importação (${parsedRows.length})`}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="min-w-full divide-y divide-slate-200 text-xs">
+                    <thead className="bg-slate-50 text-left font-semibold uppercase text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2">Linha</th>
+                        <th className="px-3 py-2">SKU / EAN</th>
+                        <th className="px-3 py-2">Produto</th>
+                        <th className="px-3 py-2">Categoria</th>
+                        <th className="px-3 py-2">Unid / Custo</th>
+                        <th className="px-3 py-2">Lote / Validade</th>
+                        <th className="px-3 py-2">Saldo Inicial</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {parsedRows.slice(0, 50).map((r) => (
+                        <tr key={r.lineNumber}>
+                          <td className="px-3 py-2 text-slate-500">#{r.lineNumber}</td>
+                          <td className="px-3 py-2 font-mono">
+                            <div className="font-semibold text-slate-800">{r.sku}</div>
+                            {r.barcode && <div className="text-slate-500">{r.barcode}</div>}
+                          </td>
+                          <td className="px-3 py-2 font-medium text-slate-900">{r.name}</td>
+                          <td className="px-3 py-2 text-slate-600">{r.category ?? "—"}</td>
+                          <td className="px-3 py-2 tabular-nums">
+                            {r.mainUnit} • R$ {r.costPrice.toFixed(2)}
+                          </td>
+                          <td className="px-3 py-2">
+                            {r.requiresBatch
+                              ? `${r.batchNumber ?? "Lote obr."} ${r.expiryDate ? `• ${r.expiryDate}` : ""}`
+                              : "Simples"}
+                          </td>
+                          <td className="px-3 py-2 font-semibold tabular-nums text-emerald-700">
+                            {r.initialStock} {r.mainUnit}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : tab === "replenishment" ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
             <div className="text-sm text-slate-600">
