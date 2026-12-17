@@ -127,6 +127,59 @@ export const importBeveragesToStockSchema = z.object({
   minStock: z.number().min(0).default(12),
 });
 
+export const previewNfeXmlSchema = z.object({
+  xmlContent: z.string().min(20, "Arquivo XML inválido ou vazio").max(5_000_000),
+});
+
+export const commitNfeImportSchema = z.object({
+  accessKey: z.string().max(60).optional().nullable(),
+  nfeNumber: z.string().min(1).max(30),
+  nfeSeries: z.string().max(10).optional().nullable(),
+  supplier: z.object({
+    existingSupplierId: z.string().uuid().optional().nullable(),
+    name: z.string().min(2).max(120),
+    document: z.string().max(30).optional().nullable(),
+    email: z.string().max(120).optional().nullable(),
+    phone: z.string().max(30).optional().nullable(),
+    address: z.string().max(255).optional().nullable(),
+  }),
+  items: z
+    .array(
+      z.object({
+        action: z.enum(["LINK_EXISTING", "CREATE_NEW", "SKIP"]),
+        productId: z.string().uuid().optional().nullable(),
+        newProduct: z
+          .object({
+            sku: z.string().min(1).max(50),
+            barcode: z.string().max(40).optional().nullable(),
+            name: z.string().min(2).max(160),
+            category: z.string().max(80).optional().nullable(),
+            mainUnit: z.string().min(1).max(20).toUpperCase(),
+            minStock: z.number().min(0).default(5),
+            requiresBatch: z.boolean().default(true),
+            requiresExpiry: z.boolean().default(true),
+            attributes: z.record(z.unknown()).optional().nullable(),
+          })
+          .optional()
+          .nullable(),
+        xmlUnit: z.string().min(1).max(20).toUpperCase(),
+        conversionFactor: z.number().positive().default(1),
+        quantity: z.number().positive(),
+        unitCostXml: z.number().min(0).default(0),
+        batches: z
+          .array(
+            z.object({
+              batchNumber: z.string().max(60).optional().nullable(),
+              expiryDate: z.string().optional().nullable(),
+              quantity: z.number().positive(),
+            })
+          )
+          .default([]),
+      })
+    )
+    .min(1, "A nota precisa de ao menos 1 item"),
+});
+
 export const unitConversionSchema = z.object({
   unitCode: z.string().min(1).max(20).toUpperCase(),
   unitName: z.string().min(1).max(60),

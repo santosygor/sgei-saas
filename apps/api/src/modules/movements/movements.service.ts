@@ -24,6 +24,7 @@ export interface CreateMovementInput {
   manualBatchSelection?: boolean;
   manualBatchReason?: string | null;
   reason?: string | null;
+  externalRef?: string | null;
 }
 
 const MOVEMENT_PERMISSION_MAP: Record<CreateMovementInput["type"], PermissionCode> = {
@@ -355,7 +356,7 @@ export async function applyConfirmedMovementEffects(
   return { primaryBatchId };
 }
 
-async function createMovementInTransaction(
+export async function createMovementInTransaction(
   tx: Prisma.TransactionClient,
   auth: AuthContext,
   input: CreateMovementInput
@@ -534,6 +535,7 @@ async function createMovementInTransaction(
       reason: input.reason ?? null,
       manualBatchSelection: Boolean(input.manualBatchSelection),
       manualBatchReason: input.manualBatchReason ?? null,
+      externalRef: input.externalRef ?? null,
       requestedById: auth.userId,
       confirmedById: initialStatus === "CONFIRMED" ? auth.userId : null,
       confirmedAt: initialStatus === "CONFIRMED" ? new Date() : null,

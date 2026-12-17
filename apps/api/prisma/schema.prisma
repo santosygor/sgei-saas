@@ -452,6 +452,7 @@ model StockMovement {
   requestedById        String
   confirmedById        String?
   confirmedAt          DateTime?
+  externalRef          String?
   createdAt            DateTime       @default(now())
 
   company         Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -466,6 +467,7 @@ model StockMovement {
   @@index([companyId, createdAt])
   @@index([companyId, productId, status, confirmedAt])
   @@index([companyId, status])
+  @@index([companyId, externalRef])
 }
 
 model StockMovementAllocation {

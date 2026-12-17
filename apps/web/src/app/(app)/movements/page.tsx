@@ -1,8 +1,9 @@
 "use client";
 
 import React, { Suspense, useEffect, useState, useCallback, useRef } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeftRight, Plus, Trash2, Download, Barcode, CheckCheck } from "lucide-react";
+import { ArrowLeftRight, Plus, Trash2, Download, Barcode, CheckCheck, FileCode2 } from "lucide-react";
 import { PERMISSIONS } from "@sgei/shared";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -279,12 +280,20 @@ function MovementsContent() {
             Lançamento individual ou multi-itens com preview FEFO, conversão automática e histórico imutável.
           </p>
         </div>
-        <button
-          onClick={exportHistoryCsv}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <Download className="h-3.5 w-3.5" /> Exportar Histórico CSV
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/nfe"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+          >
+            <FileCode2 className="h-3.5 w-3.5" /> Importar XML NF-e
+          </Link>
+          <button
+            onClick={exportHistoryCsv}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="h-3.5 w-3.5" /> Exportar Histórico CSV
+          </button>
+        </div>
       </div>
 
       {error && <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-sm text-rose-700">{error}</div>}

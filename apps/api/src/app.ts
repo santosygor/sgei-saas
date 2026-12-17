@@ -13,6 +13,7 @@ import { suppliersRouter } from "./modules/suppliers/suppliers.routes";
 import { productsRouter } from "./modules/products/products.routes";
 import { medicationsRouter } from "./modules/medications/medications.routes";
 import { beveragesRouter } from "./modules/beverages/beverages.routes";
+import { nfeRouter } from "./modules/nfe/nfe.routes";
 import { batchesRouter } from "./modules/batches/batches.routes";
 import { movementsRouter } from "./modules/movements/movements.routes";
 import { approvalsRouter } from "./modules/approvals/approvals.routes";
@@ -45,6 +46,7 @@ export function createApp() {
   app.use("/api/v1/products", productsRouter);
   app.use("/api/v1/medications", medicationsRouter);
   app.use("/api/v1/beverages", beveragesRouter);
+  app.use("/api/v1/nfe", nfeRouter);
   app.use("/api/v1/batches", batchesRouter);
   app.use("/api/v1/movements", movementsRouter);
   app.use("/api/v1/approvals", approvalsRouter);

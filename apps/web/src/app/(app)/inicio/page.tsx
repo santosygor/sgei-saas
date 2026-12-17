@@ -19,6 +19,7 @@ import {
   FileSpreadsheet,
   Pill,
   Beer,
+  FileCode2,
 } from "lucide-react";
 import { PERMISSIONS, PermissionCode } from "@sgei/shared";
 import { apiFetch } from "@/lib/api";
@@ -83,6 +84,14 @@ export default function InicioPage() {
           icon: ArrowLeftRight,
           accent: "bg-emerald-50 text-emerald-700",
           anyPermissions: [PERMISSIONS.STOCK_VIEW, PERMISSIONS.STOCK_INBOUND, PERMISSIONS.STOCK_OUTBOUND],
+        },
+        {
+          href: "/nfe",
+          title: "Importar XML de NF-e",
+          description: "Dar entrada automática lendo fornecedor, itens, EAN, lotes e validades.",
+          icon: FileCode2,
+          accent: "bg-teal-50 text-teal-700",
+          anyPermissions: [PERMISSIONS.STOCK_INBOUND],
         },
         {
           href: "/batches",

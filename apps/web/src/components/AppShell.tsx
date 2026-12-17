@@ -29,6 +29,7 @@ import {
   CalendarX2,
   Clock,
   ShieldCheck,
+  FileCode2,
 } from "lucide-react";
 import { PERMISSIONS, PermissionCode } from "@sgei/shared";
 import { apiFetch } from "@/lib/api";
@@ -84,6 +85,13 @@ const NAV_ITEMS: NavItem[] = [
     group: "operations",
     icon: ArrowLeftRight,
     anyPermissions: [PERMISSIONS.STOCK_VIEW, PERMISSIONS.STOCK_INBOUND, PERMISSIONS.STOCK_OUTBOUND],
+  },
+  {
+    href: "/nfe",
+    label: "Importar XML NF-e",
+    group: "operations",
+    icon: FileCode2,
+    anyPermissions: [PERMISSIONS.STOCK_INBOUND],
   },
   {
     href: "/approvals",

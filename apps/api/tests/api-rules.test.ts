@@ -12,7 +12,9 @@ const mockState = {
   resetTokens: new Map<string, any>(),
   sessions: new Map<string, any>(),
   categories: new Map<string, any>(),
+  suppliers: new Map<string, any>(),
   products: new Map<string, any>(),
+  unitConversions: new Map<string, any>(),
   medications: new Map<string, any>(),
   beverages: new Map<string, any>(),
   batches: new Map<string, any>(),
@@ -173,7 +175,29 @@ vi.mock("../src/config/prisma", () => {
       }),
     },
     supplier: {
-      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async ({ where }: any) =>
+        Array.from(mockState.suppliers.values()).filter((s) => s.companyId === where.companyId)
+      ),
+      findFirst: vi.fn(async ({ where }: any) => {
+        const s = mockState.suppliers.get(where.id);
+        return s && s.companyId === where.companyId ? s : null;
+      }),
+      create: vi.fn(async ({ data }: any) => {
+        const s = { id: `sup-${mockState.suppliers.size + 1}`, isActive: true, ...data };
+        mockState.suppliers.set(s.id, s);
+        return s;
+      }),
+    },
+    productUnitConversion: {
+      create: vi.fn(async ({ data }: any) => {
+        const u = { id: `uc-${mockState.unitConversions.size + 1}`, isActive: true, ...data };
+        mockState.unitConversions.set(u.id, u);
+        const prod = mockState.products.get(data.productId);
+        if (prod) {
+          prod.unitConversions = [...(prod.unitConversions ?? []), u];
+        }
+        return u;
+      }),
     },
     batch: {
       findMany: vi.fn(async ({ where }: any) => {
@@ -230,6 +254,13 @@ vi.mock("../src/config/prisma", () => {
       }),
     },
     stockMovement: {
+      findFirst: vi.fn(async ({ where }: any) => {
+        return (
+          Array.from(mockState.movements.values()).find(
+            (m) => m.companyId === where.companyId && m.externalRef === where.externalRef
+          ) ?? null
+        );
+      }),
       create: vi.fn(async ({ data }: any) => {
         const m = { id: `mov-${mockState.movements.size + 1}`, createdAt: new Date(), ...data };
         mockState.movements.set(m.id, m);
@@ -341,7 +372,9 @@ describe("SGEI API - Regras de Segurança, Multiempresa, Estoque, FEFO e Aprova�
     mockState.resetTokens.clear();
     mockState.sessions.clear();
     mockState.categories.clear();
+    mockState.suppliers.clear();
     mockState.products.clear();
+    mockState.unitConversions.clear();
     mockState.medications.clear();
     mockState.beverages.clear();
     mockState.batches.clear();
@@ -870,5 +903,76 @@ describe("SGEI API - Regras de Segurança, Multiempresa, Estoque, FEFO e Aprova�
     expect(createdProd).toBeDefined();
     expect(createdProd.barcode).toBe("7891149010509");
     expect(createdProd.requiresBatch).toBe(true);
+  });
+
+  it("faz preview e importa NF-e XML criando fornecedor, conversão de unidade, lote e bloqueando reimportação", async () => {
+    const token = registerSession({
+      userId: "u-nfe",
+      companyId: "comp-a",
+      jti: "jti-nfe-1",
+      permissions: [PERMISSIONS.STOCK_INBOUND, PERMISSIONS.PRODUCTS_MANAGE],
+    });
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<nfeProc><NFe><infNFe Id="NFe35261299988877000166550010000007771000000777" versao="4.00">
+  <ide><nNF>777</nNF><serie>1</serie></ide>
+  <emit><CNPJ>99988877000166</CNPJ><xNome>Fornecedor XML Teste</xNome></emit>
+  <det nItem="1"><prod>
+    <cProd>MED-01</cProd><cEAN>7890000000011</cEAN><xProd>Dipirona Caixa</xProd>
+    <uCom>CX10</uCom><qCom>2</qCom><vUnCom>10.00</vUnCom><vProd>20.00</vProd>
+    <rastro><nLote>LOTE-XML-1</nLote><qLote>2</qLote><dVal>2029-05-01</dVal></rastro>
+  </prod></det>
+</infNFe></NFe></nfeProc>`;
+
+    const previewRes = await request(app)
+      .post("/api/v1/nfe/preview")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ xmlContent: xml });
+
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.body.alreadyImported).toBe(false);
+    expect(previewRes.body.items[0].matchedProduct.id).toBe(prodId);
+    expect(previewRes.body.items[0].suggestedConversionFactor).toBe(10);
+
+    const importPayload = {
+      accessKey: previewRes.body.invoice.accessKey,
+      nfeNumber: previewRes.body.invoice.number,
+      nfeSeries: previewRes.body.invoice.series,
+      supplier: {
+        name: previewRes.body.supplier.name,
+        document: previewRes.body.supplier.document,
+      },
+      items: [
+        {
+          action: "LINK_EXISTING",
+          productId: prodId,
+          xmlUnit: "CX10",
+          conversionFactor: 10,
+          quantity: 2,
+          unitCostXml: 10,
+          batches: [{ batchNumber: "LOTE-XML-1", expiryDate: "2029-05-01", quantity: 2 }],
+        },
+      ],
+    };
+
+    const importRes = await request(app)
+      .post("/api/v1/nfe/import")
+      .set("Authorization", `Bearer ${token}`)
+      .send(importPayload);
+
+    expect(importRes.status).toBe(201);
+    expect(importRes.body.summary.movementsCreated).toBe(1);
+    expect(mockState.suppliers.size).toBe(1);
+    // Estoque inicial 30 + 2 CX10 (20 COMP) = 50
+    expect(mockState.products.get(prodId).currentStock).toBe(50);
+
+    // Reimportação da mesma chave deve ser bloqueada
+    const dupRes = await request(app)
+      .post("/api/v1/nfe/import")
+      .set("Authorization", `Bearer ${token}`)
+      .send(importPayload);
+
+    expect(dupRes.status).toBe(409);
+    expect(dupRes.body.error.code).toBe("NFE_ALREADY_IMPORTED");
   });
 });
