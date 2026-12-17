@@ -2,8 +2,10 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, ArrowDownCircle, ArrowUpCircle, Barcode, X } from "lucide-react";
+import { Search, ArrowDownCircle, ArrowUpCircle, Barcode, X, Pill } from "lucide-react";
+import { PERMISSIONS } from "@sgei/shared";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 
 export function QuickSearchModal({
   open,
@@ -12,8 +14,11 @@ export function QuickSearchModal({
   open: boolean;
   onClose: () => void;
 }) {
+  const { hasPermission } = useAuth();
+  const canManageProducts = hasPermission(PERMISSIONS.PRODUCTS_MANAGE);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<any[]>([]);
+  const [anvisaMatches, setAnvisaMatches] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -22,6 +27,7 @@ export function QuickSearchModal({
     if (open) {
       setQuery("");
       setResults([]);
+      setAnvisaMatches([]);
       setTimeout(() => inputRef.current?.focus(), 20);
     }
   }, [open]);
@@ -29,18 +35,21 @@ export function QuickSearchModal({
   useEffect(() => {
     if (!open || !query.trim()) {
       setResults([]);
+      setAnvisaMatches([]);
       return;
     }
 
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const res = await apiFetch<{ products: any[] }>(
-          `/products/lookup?q=${encodeURIComponent(query.trim())}`
+        const res = await apiFetch<{ products: any[]; anvisaMatches?: any[] }>(
+          `/products/lookup?includeAnvisa=true&q=${encodeURIComponent(query.trim())}`
         );
         setResults(res.products);
+        setAnvisaMatches(res.anvisaMatches ?? []);
       } catch {
         setResults([]);
+        setAnvisaMatches([]);
       } finally {
         setLoading(false);
       }
@@ -90,7 +99,7 @@ export function QuickSearchModal({
             <div className="p-4 text-center text-xs text-slate-500">Buscando produtos...</div>
           )}
 
-          {!loading && query.trim() && results.length === 0 && (
+          {!loading && query.trim() && results.length === 0 && anvisaMatches.length === 0 && (
             <div className="p-6 text-center text-sm text-slate-500">
               Nenhum produto encontrado para &ldquo;{query}&rdquo;.
             </div>
@@ -146,6 +155,43 @@ export function QuickSearchModal({
                   Cadastro
                 </button>
               </div>
+            </div>
+          ))}
+
+          {anvisaMatches.length > 0 && (
+            <div className="bg-emerald-50/40 px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+              Encontrados na Base Oficial ANVISA / CMED
+            </div>
+          )}
+
+          {anvisaMatches.map((m) => (
+            <div
+              key={m.id}
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-emerald-50/30"
+            >
+              <div>
+                <div className="flex items-center gap-1.5 font-semibold text-sm text-slate-900">
+                  <Pill className="h-3.5 w-3.5 text-emerald-600" />
+                  {m.productName} — {m.presentation}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {m.substance} • {m.laboratory} {m.ean1 ? `• EAN ${m.ean1}` : ""}
+                </div>
+              </div>
+              {canManageProducts && (
+                <button
+                  onClick={async () => {
+                    await apiFetch("/medications/import-to-stock", {
+                      method: "POST",
+                      body: JSON.stringify({ medicationIds: [m.id], mainUnit: "CX", minStock: 5 }),
+                    });
+                    go(`/products?search=${encodeURIComponent(m.productName)}`);
+                  }}
+                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  + Importar p/ Estoque
+                </button>
+              )}
             </div>
           ))}
         </div>

@@ -111,6 +111,12 @@ export const importProductsSchema = z.object({
   items: z.array(importProductItemSchema).min(1, "Informe ao menos 1 produto").max(1000),
 });
 
+export const importMedicationsToStockSchema = z.object({
+  medicationIds: z.array(z.string().uuid()).min(1, "Selecione ao menos 1 medicamento").max(100),
+  mainUnit: z.string().min(1).max(20).toUpperCase().default("CX"),
+  minStock: z.number().min(0).default(5),
+});
+
 export const unitConversionSchema = z.object({
   unitCode: z.string().min(1).max(20).toUpperCase(),
   unitName: z.string().min(1).max(60),

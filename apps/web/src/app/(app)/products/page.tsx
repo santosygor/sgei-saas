@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Plus, Scale, Tag, Download, ShoppingCart, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, Upload } from "lucide-react";
+import { Plus, Scale, Tag, Download, ShoppingCart, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, Upload, Pill, RefreshCw } from "lucide-react";
 import { PERMISSIONS, parseProductsCsv, ParsedCsvProductRow, CsvParseIssue } from "@sgei/shared";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -16,12 +16,14 @@ function ProductsContent() {
   const canCategories = hasPermission(PERMISSIONS.CATEGORIES_MANAGE);
   const searchParams = useSearchParams();
 
-  const [tab, setTab] = useState<"catalog" | "replenishment" | "import">(
+  const [tab, setTab] = useState<"catalog" | "replenishment" | "import" | "anvisa">(
     searchParams.get("tab") === "replenishment"
       ? "replenishment"
       : searchParams.get("tab") === "import"
         ? "import"
-        : "catalog"
+        : searchParams.get("tab") === "anvisa"
+          ? "anvisa"
+          : "catalog"
   );
   const [products, setProducts] = useState<any[]>([]);
   const [replenishment, setReplenishment] = useState<any[]>([]);
@@ -57,6 +59,19 @@ function ProductsContent() {
   const [onConflict, setOnConflict] = useState<"SKIP" | "UPDATE">("SKIP");
   const [importing, setImporting] = useState(false);
 
+  // Estado da Base ANVISA / CMED
+  const [anvisaQuery, setAnvisaQuery] = useState("");
+  const [anvisaMeds, setAnvisaMeds] = useState<any[]>([]);
+  const [anvisaMeta, setAnvisaMeta] = useState<{ totalInCatalog: number; lastSync: any }>({
+    totalInCatalog: 0,
+    lastSync: null,
+  });
+  const [selectedMedIds, setSelectedMedIds] = useState<string[]>([]);
+  const [anvisaUnit, setAnvisaUnit] = useState("CX");
+  const [anvisaMinStock, setAnvisaMinStock] = useState("5");
+  const [syncingAnvisa, setSyncingAnvisa] = useState(false);
+  const [loadingAnvisa, setLoadingAnvisa] = useState(false);
+
   const loadData = useCallback(async () => {
     try {
       const [prodRes, catRes, repRes] = await Promise.all([
@@ -72,16 +87,39 @@ function ProductsContent() {
     }
   }, [search]);
 
+  const loadAnvisaCatalog = useCallback(async (q = anvisaQuery) => {
+    setLoadingAnvisa(true);
+    try {
+      const res = await apiFetch<{
+        medications: any[];
+        meta: { totalInCatalog: number; lastSync: any };
+      }>(`/medications/catalog?limit=30&q=${encodeURIComponent(q)}`);
+      setAnvisaMeds(res.medications);
+      setAnvisaMeta(res.meta);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao consultar base ANVISA/CMED");
+    } finally {
+      setLoadingAnvisa(false);
+    }
+  }, [anvisaQuery]);
+
   useEffect(() => {
     const pTab = searchParams.get("tab");
     if (pTab === "replenishment") setTab("replenishment");
     else if (pTab === "import") setTab("import");
+    else if (pTab === "anvisa") setTab("anvisa");
     else if (pTab === "catalog") setTab("catalog");
   }, [searchParams]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (tab === "anvisa") {
+      loadAnvisaCatalog();
+    }
+  }, [tab, loadAnvisaCatalog]);
 
   async function handleCreateProduct(e: React.FormEvent) {
     e.preventDefault();
@@ -239,6 +277,47 @@ function ProductsContent() {
     }
   }
 
+  async function handleSyncAnvisa() {
+    setError(null);
+    setSuccess(null);
+    setSyncingAnvisa(true);
+    try {
+      const res = await apiFetch<{ message: string }>("/medications/sync", { method: "POST" });
+      setSuccess(res.message);
+      await loadAnvisaCatalog();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao sincronizar base oficial da ANVISA");
+    } finally {
+      setSyncingAnvisa(false);
+    }
+  }
+
+  async function handleImportAnvisaMeds(ids: string[]) {
+    if (ids.length === 0) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await apiFetch<{ summary: { imported: number; skipped: number } }>(
+        "/medications/import-to-stock",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            medicationIds: ids,
+            mainUnit: anvisaUnit || "CX",
+            minStock: Number(anvisaMinStock) || 0,
+          }),
+        }
+      );
+      setSelectedMedIds([]);
+      setSuccess(
+        `Importação ANVISA concluída: ${res.summary.imported} medicamento(s) adicionado(s) ao estoque (${res.summary.skipped} já existiam).`
+      );
+      loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao importar medicamentos");
+    }
+  }
+
   function exportReplenishmentCsv() {
     downloadCsv(
       "sugestao-reposicao-sgei.csv",
@@ -317,6 +396,15 @@ function ProductsContent() {
                 Importar CSV
               </button>
             )}
+            <button
+              onClick={() => setTab("anvisa")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                tab === "anvisa" ? "bg-emerald-600 text-white" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Pill className="h-3.5 w-3.5" />
+              Base ANVISA / CMED
+            </button>
           </div>
 
           {tab === "catalog" && (
@@ -334,7 +422,187 @@ function ProductsContent() {
       {error && <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-sm text-rose-700">{error}</div>}
       {success && <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-700">{success}</div>}
 
-      {tab === "import" ? (
+      {tab === "anvisa" ? (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 space-y-4 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <Pill className="h-5 w-5 text-emerald-600" />
+                  Catálogo Oficial de Medicamentos (ANVISA / CMED)
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  {anvisaMeta.totalInCatalog > 0 ? (
+                    <>
+                      <strong>{anvisaMeta.totalInCatalog.toLocaleString("pt-BR")}</strong> apresentações indexadas • Última sincronização:{" "}
+                      {anvisaMeta.lastSync
+                        ? new Date(anvisaMeta.lastSync.syncedAt).toLocaleString("pt-BR")
+                        : "—"}
+                    </>
+                  ) : (
+                    "Base ainda não sincronizada. Clique no botão ao lado para baixar a tabela oficial atualizada da ANVISA/CMED."
+                  )}
+                </p>
+              </div>
+              {canManage && (
+                <button
+                  type="button"
+                  disabled={syncingAnvisa}
+                  onClick={handleSyncAnvisa}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 transition"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncingAnvisa ? "animate-spin" : ""}`} />
+                  {syncingAnvisa ? "Sincronizando base oficial..." : "Sincronizar Base Oficial ANVISA/CMED"}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-1 min-w-64 gap-2">
+                <input
+                  type="search"
+                  value={anvisaQuery}
+                  onChange={(e) => setAnvisaQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      loadAnvisaCatalog(anvisaQuery);
+                    }
+                  }}
+                  placeholder="Buscar por EAN, nome comercial, substância, laboratório ou registro..."
+                  className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => loadAnvisaCatalog(anvisaQuery)}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  Buscar
+                </button>
+              </div>
+
+              {canManage && selectedMedIds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={anvisaUnit}
+                    onChange={(e) => setAnvisaUnit(e.target.value.toUpperCase())}
+                    placeholder="Unid"
+                    className="w-16 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    title="Unidade padrão"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={anvisaMinStock}
+                    onChange={(e) => setAnvisaMinStock(e.target.value)}
+                    placeholder="Mín"
+                    className="w-16 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    title="Estoque mínimo padrão"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleImportAnvisaMeds(selectedMedIds)}
+                    className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Importar Selecionados ({selectedMedIds.length})
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xs">
+            <table className="min-w-full divide-y divide-slate-200 text-xs">
+              <thead className="bg-slate-50 text-left font-semibold uppercase text-slate-500">
+                <tr>
+                  {canManage && <th className="px-3 py-3 w-8"></th>}
+                  <th className="px-4 py-3">Medicamento / Apresentação</th>
+                  <th className="px-4 py-3">Princípio Ativo / Laboratório</th>
+                  <th className="px-4 py-3">EAN / Reg. ANVISA</th>
+                  <th className="px-4 py-3">PF / PMC (18%)</th>
+                  <th className="px-4 py-3">Tarja</th>
+                  {canManage && <th className="px-4 py-3 text-right">Ação</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loadingAnvisa ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
+                      Consultando catálogo ANVISA/CMED...
+                    </td>
+                  </tr>
+                ) : anvisaMeds.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
+                      {anvisaMeta.totalInCatalog === 0
+                        ? "Clique em 'Sincronizar Base Oficial ANVISA/CMED' acima para baixar os medicamentos atualizados."
+                        : "Nenhum medicamento encontrado para a busca informada."}
+                    </td>
+                  </tr>
+                ) : (
+                  anvisaMeds.map((m) => {
+                    const checked = selectedMedIds.includes(m.id);
+                    return (
+                      <tr key={m.id} className="hover:bg-slate-50/70">
+                        {canManage && (
+                          <td className="px-3 py-3">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setSelectedMedIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, m.id]
+                                    : prev.filter((id) => id !== m.id)
+                                )
+                              }
+                            />
+                          </td>
+                        )}
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-slate-900">{m.productName}</div>
+                          <div className="text-slate-500">{m.presentation}</div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-medium text-slate-800">{m.substance}</div>
+                          <div className="text-slate-500">{m.laboratory}</div>
+                        </td>
+                        <td className="px-4 py-3 font-mono">
+                          <div>{m.ean1 ?? m.ean2 ?? m.ean3 ?? "Sem EAN"}</div>
+                          <div className="text-slate-400">Reg: {m.registroAnvisa}</div>
+                        </td>
+                        <td className="px-4 py-3 tabular-nums">
+                          <div>PF: {m.pf18 !== null ? `R$ ${m.pf18.toFixed(2)}` : "—"}</div>
+                          <div className="text-slate-500">
+                            PMC: {m.pmc18 !== null ? `R$ ${m.pmc18.toFixed(2)}` : "—"}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge
+                            label={m.tarja || m.productType || "Padrão"}
+                            tone={m.tarja?.includes("Preta") ? "rose" : m.tarja?.includes("Vermelha") ? "amber" : "slate"}
+                          />
+                        </td>
+                        {canManage && (
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleImportAnvisaMeds([m.id])}
+                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700 hover:bg-emerald-100"
+                            >
+                              + Importar
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : tab === "import" ? (
         <div className="space-y-4">
           <div className="rounded-2xl border border-slate-200/80 bg-white p-6 space-y-4 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-4">

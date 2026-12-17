@@ -13,6 +13,7 @@ const mockState = {
   sessions: new Map<string, any>(),
   categories: new Map<string, any>(),
   products: new Map<string, any>(),
+  medications: new Map<string, any>(),
   batches: new Map<string, any>(),
   rules: new Map<string, any>(),
   movements: new Map<string, any>(),
@@ -109,6 +110,17 @@ vi.mock("../src/config/prisma", () => {
         mockState.categories.set(c.id, c);
         return c;
       }),
+    },
+    medicationCatalog: {
+      findMany: vi.fn(async ({ where }: any) => {
+        const all = Array.from(mockState.medications.values());
+        if (where?.id?.in) return all.filter((m) => where.id.in.includes(m.id));
+        return all;
+      }),
+      count: vi.fn(async () => mockState.medications.size),
+    },
+    medicationSyncLog: {
+      findFirst: vi.fn(async () => null),
     },
     product: {
       findMany: vi.fn(async ({ where }: any) =>
@@ -315,6 +327,7 @@ describe("SGEI API - Regras de Segurança, Multiempresa, Estoque, FEFO e Aprova�
     mockState.sessions.clear();
     mockState.categories.clear();
     mockState.products.clear();
+    mockState.medications.clear();
     mockState.batches.clear();
     mockState.rules.clear();
     mockState.movements.clear();
@@ -754,5 +767,54 @@ describe("SGEI API - Regras de Segurança, Multiempresa, Estoque, FEFO e Aprova�
     expect(mockState.categories.size).toBe(1);
     expect(mockState.movements.size).toBe(1);
     expect(mockState.batches.size).toBe(3);
+  });
+
+  it("importa medicamentos da base ANVISA/CMED para o estoque da farmácia com lote e validade obrigatórios", async () => {
+    const medId = "55555555-5555-4555-8555-555555555555";
+    mockState.medications.set(medId, {
+      id: medId,
+      ggremCode: "538912020009303",
+      registroAnvisa: "1705600230032",
+      ean1: "7891106000956",
+      ean2: null,
+      ean3: null,
+      substance: "CLOTRIMAZOL",
+      laboratory: "BAYER S.A.",
+      productName: "BAYCUTEN N",
+      presentation: "10 MG/G CREM DERM 40 G",
+      therapeuticClass: "D7B2 - CORTICOESTERÓIDES",
+      productType: "Novo",
+      pf18: 33.46,
+      pmc18: 46.26,
+      tarja: "Tarja Vermelha",
+      hospitalRestriction: false,
+    });
+
+    const token = registerSession({
+      userId: "u-med",
+      companyId: "comp-a",
+      jti: "jti-med-1",
+      permissions: [PERMISSIONS.PRODUCTS_MANAGE],
+    });
+
+    const res = await request(app)
+      .post("/api/v1/medications/import-to-stock")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        medicationIds: [medId],
+        mainUnit: "CX",
+        minStock: 8,
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.summary).toEqual({ imported: 1, skipped: 0 });
+    const createdProd = Array.from(mockState.products.values()).find(
+      (p) => p.sku === "ANVISA-538912020009303"
+    );
+    expect(createdProd).toBeDefined();
+    expect(createdProd.barcode).toBe("7891106000956");
+    expect(createdProd.requiresBatch).toBe(true);
+    expect(createdProd.requiresExpiry).toBe(true);
+    expect(createdProd.costPrice).toBe(33.46);
   });
 });

@@ -111,6 +111,23 @@ productsRouter.get(
       return aExact - bExact;
     });
 
+    const anvisaMatches =
+      req.query.includeAnvisa === "true"
+        ? await prisma.medicationCatalog.findMany({
+            where: {
+              OR: [
+                { ean1: { equals: q } },
+                { ean2: { equals: q } },
+                { ean3: { equals: q } },
+                { productName: { contains: q, mode: "insensitive" } },
+                { substance: { contains: q, mode: "insensitive" } },
+              ],
+            },
+            take: 5,
+            orderBy: { productName: "asc" },
+          })
+        : [];
+
     res.json({
       products: products.map((p) => ({
         ...p,
@@ -121,6 +138,11 @@ productsRouter.get(
           ...u,
           factorToMain: Number(u.factorToMain),
         })),
+      })),
+      anvisaMatches: anvisaMatches.map((m) => ({
+        ...m,
+        pf18: m.pf18 !== null ? Number(m.pf18) : null,
+        pmc18: m.pmc18 !== null ? Number(m.pmc18) : null,
       })),
     });
   })

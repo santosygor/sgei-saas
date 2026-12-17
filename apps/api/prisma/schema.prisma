@@ -234,6 +234,41 @@ model PasswordResetToken {
   @@index([userId, expiresAt])
 }
 
+model MedicationCatalog {
+  id                  String   @id @default(uuid())
+  ggremCode           String   @unique
+  registroAnvisa      String
+  ean1                String?
+  ean2                String?
+  ean3                String?
+  substance           String
+  laboratory          String
+  productName         String
+  presentation        String
+  therapeuticClass    String?
+  productType         String?
+  pf18                Decimal? @db.Decimal(14, 4)
+  pmc18               Decimal? @db.Decimal(14, 4)
+  tarja               String?
+  hospitalRestriction Boolean  @default(false)
+  updatedAt           DateTime @updatedAt
+
+  @@index([ean1])
+  @@index([ean2])
+  @@index([ean3])
+  @@index([productName])
+  @@index([substance])
+  @@index([registroAnvisa])
+}
+
+model MedicationSyncLog {
+  id         String   @id @default(uuid())
+  sourceUrl  String
+  totalRows  Int
+  syncedById String?
+  syncedAt   DateTime @default(now())
+}
+
 model PermissionAuditLog {
   id           String   @id @default(uuid())
   companyId    String
@@ -301,6 +336,7 @@ model Product {
   costPrice      Decimal   @default(0) @db.Decimal(14, 4)
   requiresBatch  Boolean   @default(false)
   requiresExpiry Boolean   @default(false)
+  attributes     Json?
   isActive       Boolean   @default(true)
   archivedAt     DateTime?
   createdAt      DateTime  @default(now())

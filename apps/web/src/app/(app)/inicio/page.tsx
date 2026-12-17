@@ -17,6 +17,7 @@ import {
   ArrowRight,
   Search,
   FileSpreadsheet,
+  Pill,
 } from "lucide-react";
 import { PERMISSIONS, PermissionCode } from "@sgei/shared";
 import { apiFetch } from "@/lib/api";
@@ -136,6 +137,14 @@ export default function InicioPage() {
           anyPermissions: [PERMISSIONS.PRODUCTS_VIEW, PERMISSIONS.STOCK_VIEW],
           badge: counts.lowOrOut > 0 ? `${counts.lowOrOut} baixo/zerado` : null,
           badgeTone: "rose",
+        },
+        {
+          href: "/products?tab=anvisa",
+          title: "Base ANVISA / CMED",
+          description: "Sincronizar e importar medicamentos oficiais atualizados com EAN, PF e PMC.",
+          icon: Pill,
+          accent: "bg-emerald-50 text-emerald-700",
+          anyPermissions: [PERMISSIONS.PRODUCTS_VIEW, PERMISSIONS.PRODUCTS_MANAGE],
         },
         {
           href: "/products?tab=import",

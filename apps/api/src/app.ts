@@ -11,6 +11,7 @@ import { rolesRouter } from "./modules/roles/roles.routes";
 import { categoriesRouter } from "./modules/categories/categories.routes";
 import { suppliersRouter } from "./modules/suppliers/suppliers.routes";
 import { productsRouter } from "./modules/products/products.routes";
+import { medicationsRouter } from "./modules/medications/medications.routes";
 import { batchesRouter } from "./modules/batches/batches.routes";
 import { movementsRouter } from "./modules/movements/movements.routes";
 import { approvalsRouter } from "./modules/approvals/approvals.routes";
@@ -41,6 +42,7 @@ export function createApp() {
   app.use("/api/v1/categories", categoriesRouter);
   app.use("/api/v1/suppliers", suppliersRouter);
   app.use("/api/v1/products", productsRouter);
+  app.use("/api/v1/medications", medicationsRouter);
   app.use("/api/v1/batches", batchesRouter);
   app.use("/api/v1/movements", movementsRouter);
   app.use("/api/v1/approvals", approvalsRouter);
