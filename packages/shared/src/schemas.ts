@@ -2,6 +2,9 @@ import { z } from "zod";
 
 export const companyCodeRegex = /^[a-z0-9-]+$/;
 
+export const companySegmentEnum = z.enum(["PHARMACY", "BEVERAGE_LOGISTICS", "GENERAL"]);
+export type CompanySegment = z.infer<typeof companySegmentEnum>;
+
 export const registerCompanySchema = z.object({
   companyName: z.string().min(2, "Nome da empresa deve ter ao menos 2 caracteres").max(120),
   companyCode: z
@@ -10,6 +13,7 @@ export const registerCompanySchema = z.object({
     .max(40)
     .regex(companyCodeRegex, "Use apenas letras minúsculas, números e hífen"),
   cnpj: z.string().max(20).optional().nullable(),
+  segment: companySegmentEnum.optional().default("GENERAL"),
   adminName: z.string().min(2, "Nome do administrador obrigatório").max(120),
   adminEmail: z.string().email("E-mail inválido"),
   adminPassword: z.string().min(8, "Senha deve ter ao menos 8 caracteres").max(100),
@@ -117,6 +121,12 @@ export const importMedicationsToStockSchema = z.object({
   minStock: z.number().min(0).default(5),
 });
 
+export const importBeveragesToStockSchema = z.object({
+  beverageIds: z.array(z.string().uuid()).min(1, "Selecione ao menos 1 bebida/item").max(100),
+  mainUnit: z.string().min(1).max(20).toUpperCase().default("UN"),
+  minStock: z.number().min(0).default(12),
+});
+
 export const unitConversionSchema = z.object({
   unitCode: z.string().min(1).max(20).toUpperCase(),
   unitName: z.string().min(1).max(60),
@@ -156,6 +166,7 @@ export const approvalDecisionSchema = z.object({
 });
 
 export const companySettingsSchema = z.object({
+  segment: companySegmentEnum.optional(),
   expiryAlertDays: z.number().int().min(1).max(365).optional(),
   inventoryDivergenceQtyLimit: z.number().min(0).optional(),
   inventoryDivergencePctLimit: z.number().min(0).max(100).optional(),

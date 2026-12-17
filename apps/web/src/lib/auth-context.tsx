@@ -13,6 +13,7 @@ export interface AuthUser {
   companyId: string;
   companyCode: string;
   companyName: string;
+  companySegment: "PHARMACY" | "BEVERAGE_LOGISTICS" | "GENERAL";
   roleName: string;
   permissions: PermissionCode[];
 }

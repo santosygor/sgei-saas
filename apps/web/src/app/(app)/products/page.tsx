@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Plus, Scale, Tag, Download, ShoppingCart, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, Upload, Pill, RefreshCw } from "lucide-react";
+import { Plus, Scale, Tag, Download, ShoppingCart, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, Upload, Pill, RefreshCw, Beer } from "lucide-react";
 import { PERMISSIONS, parseProductsCsv, ParsedCsvProductRow, CsvParseIssue } from "@sgei/shared";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -11,19 +11,22 @@ import { downloadCsv } from "@/lib/csv";
 import { StatusBadge } from "@/components/StatusBadge";
 
 function ProductsContent() {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const segment = user?.companySegment ?? "GENERAL";
   const canManage = hasPermission(PERMISSIONS.PRODUCTS_MANAGE);
   const canCategories = hasPermission(PERMISSIONS.CATEGORIES_MANAGE);
   const searchParams = useSearchParams();
 
-  const [tab, setTab] = useState<"catalog" | "replenishment" | "import" | "anvisa">(
+  const [tab, setTab] = useState<"catalog" | "replenishment" | "import" | "anvisa" | "beverages">(
     searchParams.get("tab") === "replenishment"
       ? "replenishment"
       : searchParams.get("tab") === "import"
         ? "import"
         : searchParams.get("tab") === "anvisa"
           ? "anvisa"
-          : "catalog"
+          : searchParams.get("tab") === "beverages"
+            ? "beverages"
+            : "catalog"
   );
   const [products, setProducts] = useState<any[]>([]);
   const [replenishment, setReplenishment] = useState<any[]>([]);
@@ -40,8 +43,12 @@ function ProductsContent() {
   const [mainUnit, setMainUnit] = useState("UN");
   const [minStock, setMinStock] = useState("10");
   const [costPrice, setCostPrice] = useState("0");
-  const [requiresBatch, setRequiresBatch] = useState(false);
-  const [requiresExpiry, setRequiresExpiry] = useState(false);
+  const [requiresBatch, setRequiresBatch] = useState(
+    segment === "PHARMACY" || segment === "BEVERAGE_LOGISTICS"
+  );
+  const [requiresExpiry, setRequiresExpiry] = useState(
+    segment === "PHARMACY" || segment === "BEVERAGE_LOGISTICS"
+  );
 
   // Form categoria
   const [catName, setCatName] = useState("");
@@ -71,6 +78,16 @@ function ProductsContent() {
   const [anvisaMinStock, setAnvisaMinStock] = useState("5");
   const [syncingAnvisa, setSyncingAnvisa] = useState(false);
   const [loadingAnvisa, setLoadingAnvisa] = useState(false);
+
+  // Estado do Catálogo Bebidas / GTIN (Open Food Facts)
+  const [bevQuery, setBevQuery] = useState("");
+  const [beverages, setBeverages] = useState<any[]>([]);
+  const [bevTotalInCatalog, setBevTotalInCatalog] = useState(0);
+  const [selectedBevIds, setSelectedBevIds] = useState<string[]>([]);
+  const [bevUnit, setBevUnit] = useState("UN");
+  const [bevMinStock, setBevMinStock] = useState("12");
+  const [syncingBev, setSyncingBev] = useState(false);
+  const [loadingBev, setLoadingBev] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -103,11 +120,28 @@ function ProductsContent() {
     }
   }, [anvisaQuery]);
 
+  const loadBeverageCatalog = useCallback(async (q = bevQuery) => {
+    setLoadingBev(true);
+    try {
+      const res = await apiFetch<{
+        beverages: any[];
+        meta: { totalInCatalog: number };
+      }>(`/beverages/catalog?limit=30&q=${encodeURIComponent(q)}`);
+      setBeverages(res.beverages);
+      setBevTotalInCatalog(res.meta.totalInCatalog);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao consultar catálogo de bebidas");
+    } finally {
+      setLoadingBev(false);
+    }
+  }, [bevQuery]);
+
   useEffect(() => {
     const pTab = searchParams.get("tab");
     if (pTab === "replenishment") setTab("replenishment");
     else if (pTab === "import") setTab("import");
     else if (pTab === "anvisa") setTab("anvisa");
+    else if (pTab === "beverages") setTab("beverages");
     else if (pTab === "catalog") setTab("catalog");
   }, [searchParams]);
 
@@ -118,8 +152,10 @@ function ProductsContent() {
   useEffect(() => {
     if (tab === "anvisa") {
       loadAnvisaCatalog();
+    } else if (tab === "beverages") {
+      loadBeverageCatalog();
     }
-  }, [tab, loadAnvisaCatalog]);
+  }, [tab, loadAnvisaCatalog, loadBeverageCatalog]);
 
   async function handleCreateProduct(e: React.FormEvent) {
     e.preventDefault();
@@ -318,6 +354,50 @@ function ProductsContent() {
     }
   }
 
+  async function handleSyncBeverages(customQuery?: string) {
+    setError(null);
+    setSuccess(null);
+    setSyncingBev(true);
+    try {
+      const res = await apiFetch<{ message: string }>("/beverages/sync", {
+        method: "POST",
+        body: JSON.stringify(customQuery ? { query: customQuery } : {}),
+      });
+      setSuccess(res.message);
+      await loadBeverageCatalog();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao sincronizar Open Food Facts");
+    } finally {
+      setSyncingBev(false);
+    }
+  }
+
+  async function handleImportBeverages(ids: string[]) {
+    if (ids.length === 0) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await apiFetch<{ summary: { imported: number; skipped: number } }>(
+        "/beverages/import-to-stock",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            beverageIds: ids,
+            mainUnit: bevUnit || "UN",
+            minStock: Number(bevMinStock) || 0,
+          }),
+        }
+      );
+      setSelectedBevIds([]);
+      setSuccess(
+        `Importação de bebidas concluída: ${res.summary.imported} item(ns) adicionado(s) ao estoque (${res.summary.skipped} já existiam).`
+      );
+      loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao importar bebidas");
+    }
+  }
+
   function exportReplenishmentCsv() {
     downloadCsv(
       "sugestao-reposicao-sgei.csv",
@@ -396,15 +476,28 @@ function ProductsContent() {
                 Importar CSV
               </button>
             )}
-            <button
-              onClick={() => setTab("anvisa")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                tab === "anvisa" ? "bg-emerald-600 text-white" : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Pill className="h-3.5 w-3.5" />
-              Base ANVISA / CMED
-            </button>
+            {segment === "PHARMACY" && (
+              <button
+                onClick={() => setTab("anvisa")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  tab === "anvisa" ? "bg-emerald-600 text-white" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Pill className="h-3.5 w-3.5" />
+                Base ANVISA / CMED
+              </button>
+            )}
+            {segment === "BEVERAGE_LOGISTICS" && (
+              <button
+                onClick={() => setTab("beverages")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  tab === "beverages" ? "bg-amber-600 text-white" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Beer className="h-3.5 w-3.5" />
+                Catálogo Bebidas / GTIN
+              </button>
+            )}
           </div>
 
           {tab === "catalog" && (
@@ -422,7 +515,167 @@ function ProductsContent() {
       {error && <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-sm text-rose-700">{error}</div>}
       {success && <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-700">{success}</div>}
 
-      {tab === "anvisa" ? (
+      {tab === "beverages" ? (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 space-y-4 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <Beer className="h-5 w-5 text-amber-600" />
+                  Catálogo Aberto de Bebidas & GTIN (Open Food Facts)
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  {bevTotalInCatalog > 0
+                    ? `${bevTotalInCatalog.toLocaleString("pt-BR")} bebidas em cache local. Bipar um EAN novo consulta o Open Food Facts automaticamente.`
+                    : "Sincronize as marcas iniciais da Ambev/bebidas ou busque um termo para popular o catálogo de referência."}
+                </p>
+              </div>
+              {canManage && (
+                <button
+                  type="button"
+                  disabled={syncingBev}
+                  onClick={() => handleSyncBeverages()}
+                  className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 transition"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncingBev ? "animate-spin" : ""}`} />
+                  {syncingBev ? "Sincronizando Ambev/Bebidas..." : "Sincronizar Portfólio Ambev / Bebidas"}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-1 min-w-64 gap-2">
+                <input
+                  type="search"
+                  value={bevQuery}
+                  onChange={(e) => setBevQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      loadBeverageCatalog(bevQuery);
+                    }
+                  }}
+                  placeholder="Bipar EAN (ex: 7891149010509) ou buscar marca/produto (Brahma, Skol, Corona)..."
+                  className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => loadBeverageCatalog(bevQuery)}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  Buscar
+                </button>
+                {canManage && bevQuery.trim().length >= 2 && (
+                  <button
+                    type="button"
+                    disabled={syncingBev}
+                    onClick={() => handleSyncBeverages(bevQuery)}
+                    className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                  >
+                    Buscar Online
+                  </button>
+                )}
+              </div>
+
+              {canManage && selectedBevIds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={bevUnit}
+                    onChange={(e) => setBevUnit(e.target.value.toUpperCase())}
+                    placeholder="Unid"
+                    className="w-16 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={bevMinStock}
+                    onChange={(e) => setBevMinStock(e.target.value)}
+                    placeholder="Mín"
+                    className="w-16 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleImportBeverages(selectedBevIds)}
+                    className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Importar Selecionados ({selectedBevIds.length})
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xs">
+            <table className="min-w-full divide-y divide-slate-200 text-xs">
+              <thead className="bg-slate-50 text-left font-semibold uppercase text-slate-500">
+                <tr>
+                  {canManage && <th className="px-3 py-3 w-8"></th>}
+                  <th className="px-4 py-3">Produto</th>
+                  <th className="px-4 py-3">Marca / Volume</th>
+                  <th className="px-4 py-3">EAN / GTIN</th>
+                  <th className="px-4 py-3">Categoria</th>
+                  {canManage && <th className="px-4 py-3 text-right">Ação</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loadingBev ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                      Consultando catálogo de bebidas...
+                    </td>
+                  </tr>
+                ) : beverages.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                      Nenhuma bebida localizada para esta busca. Clique em &ldquo;Sincronizar Portfólio Ambev / Bebidas&rdquo; ou em &ldquo;Buscar Online&rdquo;.
+                    </td>
+                  </tr>
+                ) : (
+                  beverages.map((b) => {
+                    const checked = selectedBevIds.includes(b.id);
+                    return (
+                      <tr key={b.id} className="hover:bg-slate-50/70">
+                        {canManage && (
+                          <td className="px-3 py-3">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setSelectedBevIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, b.id]
+                                    : prev.filter((id) => id !== b.id)
+                                )
+                              }
+                            />
+                          </td>
+                        )}
+                        <td className="px-4 py-3 font-semibold text-slate-900">{b.productName}</td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {[b.brand, b.quantityText].filter(Boolean).join(" • ") || "—"}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-slate-700">{b.barcode}</td>
+                        <td className="px-4 py-3 text-slate-600">{b.category ?? "Bebidas"}</td>
+                        {canManage && (
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleImportBeverages([b.id])}
+                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700 hover:bg-emerald-100"
+                            >
+                              + Importar
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : tab === "anvisa" ? (
         <div className="space-y-4">
           <div className="rounded-2xl border border-slate-200/80 bg-white p-5 space-y-4 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-4">

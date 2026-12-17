@@ -7,10 +7,11 @@ import { apiFetch, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 
 export default function AdminSettingsPage() {
-  const { hasPermission } = useAuth();
+  const { hasPermission, refreshMe } = useAuth();
   const canManage = hasPermission(PERMISSIONS.COMPANY_SETTINGS_MANAGE);
 
   const [company, setCompany] = useState<any>(null);
+  const [segment, setSegment] = useState<"PHARMACY" | "BEVERAGE_LOGISTICS" | "GENERAL">("GENERAL");
   const [expiryAlertDays, setExpiryAlertDays] = useState("30");
   const [qtyLimit, setQtyLimit] = useState("0");
   const [pctLimit, setPctLimit] = useState("2");
@@ -24,6 +25,9 @@ export default function AdminSettingsPage() {
     try {
       const res = await apiFetch<{ company: any; settings: any; movementRules: any[] }>("/companies/settings");
       setCompany(res.company);
+      if (res.company?.segment) {
+        setSegment(res.company.segment);
+      }
       if (res.settings) {
         setExpiryAlertDays(String(res.settings.expiryAlertDays));
         setQtyLimit(String(res.settings.inventoryDivergenceQtyLimit));
@@ -49,6 +53,7 @@ export default function AdminSettingsPage() {
       await apiFetch("/companies/settings", {
         method: "PUT",
         body: JSON.stringify({
+          segment,
           expiryAlertDays: Number(expiryAlertDays),
           inventoryDivergenceQtyLimit: Number(qtyLimit),
           inventoryDivergencePctLimit: Number(pctLimit),
@@ -56,6 +61,7 @@ export default function AdminSettingsPage() {
           allowThirdCount,
         }),
       });
+      await refreshMe();
       setFeedback("Configurações operacionais salvas!");
       load();
     } catch (err) {
@@ -100,7 +106,15 @@ export default function AdminSettingsPage() {
         <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
           <Settings className="h-4 w-4 text-emerald-600" /> Parâmetros Gerais e Inventário
         </h2>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-5">
+          <div>
+            <label className="block text-xs font-medium text-slate-600">Segmento / Ramo</label>
+            <select disabled={!canManage} value={segment} onChange={(e) => setSegment(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+              <option value="PHARMACY">Farmácia / Drogaria</option>
+              <option value="BEVERAGE_LOGISTICS">Bebidas / Logística</option>
+              <option value="GENERAL">Comércio / Geral</option>
+            </select>
+          </div>
           <div>
             <label className="block text-xs font-medium text-slate-600">Alerta de Vencimento (dias)</label>
             <input disabled={!canManage} type="number" min="1" max="365" value={expiryAlertDays} onChange={(e) => setExpiryAlertDays(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />

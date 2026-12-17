@@ -19,6 +19,7 @@ export default function LoginPage() {
   const [regCompanyName, setRegCompanyName] = useState("");
   const [regCompanyCode, setRegCompanyCode] = useState("");
   const [regCnpj, setRegCnpj] = useState("");
+  const [regSegment, setRegSegment] = useState<"PHARMACY" | "BEVERAGE_LOGISTICS" | "GENERAL">("PHARMACY");
   const [regAdminName, setRegAdminName] = useState("");
   const [regAdminEmail, setRegAdminEmail] = useState("");
   const [regAdminPassword, setRegAdminPassword] = useState("");
@@ -59,6 +60,7 @@ export default function LoginPage() {
           companyName: regCompanyName,
           companyCode: regCompanyCode,
           cnpj: regCnpj || null,
+          segment: regSegment,
           adminName: regAdminName,
           adminEmail: regAdminEmail,
           adminPassword: regAdminPassword,
@@ -274,15 +276,16 @@ export default function LoginPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600">Identificador Único</label>
-                  <input
-                    type="text"
-                    required
-                    value={regCompanyCode}
-                    onChange={(e) => setRegCompanyCode(e.target.value.toLowerCase())}
-                    placeholder="farmacia-central"
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  />
+                  <label className="block text-xs font-semibold text-slate-600">Segmento / Ramo</label>
+                  <select
+                    value={regSegment}
+                    onChange={(e) => setRegSegment(e.target.value as any)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                  >
+                    <option value="PHARMACY">Farmácia / Drogaria</option>
+                    <option value="BEVERAGE_LOGISTICS">Bebidas / Logística</option>
+                    <option value="GENERAL">Comércio / Auto Peças / Geral</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600">CNPJ (opcional)</label>
@@ -294,6 +297,17 @@ export default function LoginPage() {
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                   />
                 </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Identificador Único</label>
+                <input
+                  type="text"
+                  required
+                  value={regCompanyCode}
+                  onChange={(e) => setRegCompanyCode(e.target.value.toLowerCase())}
+                  placeholder="farmacia-central"
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600">Nome do Administrador</label>

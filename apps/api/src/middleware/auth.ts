@@ -10,6 +10,7 @@ export interface AuthContext {
   companyId: string;
   companyCode: string;
   companyName: string;
+  companySegment: "PHARMACY" | "BEVERAGE_LOGISTICS" | "GENERAL";
   roleId: string;
   roleName: string;
   name: string;
@@ -105,6 +106,7 @@ export function authenticate(options: { allowFirstAccess?: boolean } = {}) {
         companyId: user.companyId,
         companyCode: user.company.code,
         companyName: user.company.name,
+        companySegment: user.company.segment,
         roleId: user.roleId,
         roleName: user.role.name,
         name: user.name,

@@ -14,6 +14,7 @@ const mockState = {
   categories: new Map<string, any>(),
   products: new Map<string, any>(),
   medications: new Map<string, any>(),
+  beverages: new Map<string, any>(),
   batches: new Map<string, any>(),
   rules: new Map<string, any>(),
   movements: new Map<string, any>(),
@@ -121,6 +122,14 @@ vi.mock("../src/config/prisma", () => {
     },
     medicationSyncLog: {
       findFirst: vi.fn(async () => null),
+    },
+    beverageCatalog: {
+      findMany: vi.fn(async ({ where }: any) => {
+        const all = Array.from(mockState.beverages.values());
+        if (where?.id?.in) return all.filter((b) => where.id.in.includes(b.id));
+        return all;
+      }),
+      count: vi.fn(async () => mockState.beverages.size),
     },
     product: {
       findMany: vi.fn(async ({ where }: any) =>
@@ -300,7 +309,13 @@ function registerSession(params: {
       email: "user@test.com",
       status: "ACTIVE",
       mustChangePassword: params.mustChangePassword ?? false,
-      company: { id: params.companyId, code: params.companyId, name: "Empresa", isActive: true },
+      company: {
+        id: params.companyId,
+        code: params.companyId,
+        name: "Empresa",
+        segment: "PHARMACY",
+        isActive: true,
+      },
       role: {
         id: "role-1",
         name: "Operacional",
@@ -328,6 +343,7 @@ describe("SGEI API - Regras de SeguranÃ§a, Multiempresa, Estoque, FEFO e AprovaÃ
     mockState.categories.clear();
     mockState.products.clear();
     mockState.medications.clear();
+    mockState.beverages.clear();
     mockState.batches.clear();
     mockState.rules.clear();
     mockState.movements.clear();
@@ -816,5 +832,43 @@ describe("SGEI API - Regras de SeguranÃ§a, Multiempresa, Estoque, FEFO e AprovaÃ
     expect(createdProd.requiresBatch).toBe(true);
     expect(createdProd.requiresExpiry).toBe(true);
     expect(createdProd.costPrice).toBe(33.46);
+  });
+
+  it("importa bebidas do catÃ¡logo Open Food Facts para o estoque da distribuidora", async () => {
+    const bevId = "66666666-6666-4666-8666-666666666666";
+    mockState.beverages.set(bevId, {
+      id: bevId,
+      barcode: "7891149010509",
+      productName: "Brahma Chopp",
+      brand: "Brahma",
+      quantityText: "350ml",
+      category: "Cervejas",
+      source: "OPEN_FOOD_FACTS",
+    });
+
+    const token = registerSession({
+      userId: "u-bev",
+      companyId: "comp-a",
+      jti: "jti-bev-1",
+      permissions: [PERMISSIONS.PRODUCTS_MANAGE],
+    });
+
+    const res = await request(app)
+      .post("/api/v1/beverages/import-to-stock")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        beverageIds: [bevId],
+        mainUnit: "UN",
+        minStock: 24,
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.summary).toEqual({ imported: 1, skipped: 0 });
+    const createdProd = Array.from(mockState.products.values()).find(
+      (p) => p.sku === "BEB-7891149010509"
+    );
+    expect(createdProd).toBeDefined();
+    expect(createdProd.barcode).toBe("7891149010509");
+    expect(createdProd.requiresBatch).toBe(true);
   });
 });

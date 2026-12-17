@@ -16,7 +16,7 @@ companiesRouter.get(
     const [company, settings, movementRules] = await Promise.all([
       prisma.company.findUnique({
         where: { id: companyId },
-        select: { id: true, code: true, name: true, cnpj: true, createdAt: true },
+        select: { id: true, code: true, name: true, cnpj: true, segment: true, createdAt: true },
       }),
       prisma.companySettings.findUnique({ where: { companyId } }),
       prisma.movementRuleConfig.findMany({
@@ -35,14 +35,31 @@ companiesRouter.put(
   asyncHandler(async (req, res) => {
     const data = validateBody(companySettingsSchema, req.body);
     const companyId = req.auth!.companyId;
+    const { segment, ...settingsData } = data;
 
-    const settings = await prisma.companySettings.upsert({
-      where: { companyId },
-      update: data,
-      create: { companyId, ...data },
+    const result = await prisma.$transaction(async (tx) => {
+      if (segment) {
+        await tx.company.update({
+          where: { id: companyId },
+          data: { segment },
+        });
+      }
+
+      const settings = await tx.companySettings.upsert({
+        where: { companyId },
+        update: settingsData,
+        create: { companyId, ...settingsData },
+      });
+
+      const company = await tx.company.findUnique({
+        where: { id: companyId },
+        select: { id: true, code: true, name: true, cnpj: true, segment: true },
+      });
+
+      return { settings, company };
     });
 
-    res.json({ settings });
+    res.json(result);
   })
 );
 

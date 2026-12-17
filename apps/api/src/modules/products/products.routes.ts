@@ -13,6 +13,7 @@ import { prisma } from "../../config/prisma";
 import { authenticate, requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { AppError, assertFound } from "../../utils/errors";
 import { asyncHandler, getPagination, getParam, validateBody } from "../../utils/http";
+import { lookupBeverageByEan } from "../../services/open-food-facts.service";
 
 export const productsRouter = Router();
 
@@ -111,8 +112,12 @@ productsRouter.get(
       return aExact - bExact;
     });
 
+    const includeCatalog =
+      req.query.includeCatalog === "true" || req.query.includeAnvisa === "true";
+    const segment = req.auth!.companySegment;
+
     const anvisaMatches =
-      req.query.includeAnvisa === "true"
+      includeCatalog && segment === "PHARMACY"
         ? await prisma.medicationCatalog.findMany({
             where: {
               OR: [
@@ -127,6 +132,24 @@ productsRouter.get(
             orderBy: { productName: "asc" },
           })
         : [];
+
+    let beverageMatches: any[] = [];
+    if (includeCatalog && segment === "BEVERAGE_LOGISTICS") {
+      if (/^\d{8,14}$/.test(q)) {
+        await lookupBeverageByEan(q);
+      }
+      beverageMatches = await prisma.beverageCatalog.findMany({
+        where: {
+          OR: [
+            { barcode: { equals: q } },
+            { productName: { contains: q, mode: "insensitive" } },
+            { brand: { contains: q, mode: "insensitive" } },
+          ],
+        },
+        take: 5,
+        orderBy: { productName: "asc" },
+      });
+    }
 
     res.json({
       products: products.map((p) => ({
@@ -144,6 +167,7 @@ productsRouter.get(
         pf18: m.pf18 !== null ? Number(m.pf18) : null,
         pmc18: m.pmc18 !== null ? Number(m.pmc18) : null,
       })),
+      beverageMatches,
     });
   })
 );

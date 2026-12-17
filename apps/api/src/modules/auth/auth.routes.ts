@@ -74,7 +74,22 @@ authRouter.post(
           code: data.companyCode,
           name: data.companyName,
           cnpj: data.cnpj ?? null,
+          segment: data.segment,
         },
+      });
+
+      const starterCategories =
+        data.segment === "PHARMACY"
+          ? ["Medicamentos", "Higiene e Perfumaria", "Suprimentos"]
+          : data.segment === "BEVERAGE_LOGISTICS"
+            ? ["Cervejas", "Refrigerantes e Sucos", "Águas e Energéticos", "Vasilhames e Retornáveis"]
+            : ["Geral"];
+
+      await tx.category.createMany({
+        data: starterCategories.map((catName) => ({
+          companyId: company.id,
+          name: catName,
+        })),
       });
 
       await tx.companySettings.create({
@@ -152,6 +167,7 @@ authRouter.post(
         companyId: result.company.id,
         companyCode: result.company.code,
         companyName: result.company.name,
+        companySegment: result.company.segment,
         roleName: "Administrador",
         permissions: DEFAULT_ROLE_TEMPLATES.Administrador.permissions,
       },
@@ -230,6 +246,7 @@ authRouter.post(
         companyId: company.id,
         companyCode: company.code,
         companyName: company.name,
+        companySegment: company.segment,
         roleName: user.role.name,
         permissions,
       },
@@ -421,6 +438,7 @@ authRouter.get(
         companyId: auth.companyId,
         companyCode: auth.companyCode,
         companyName: auth.companyName,
+        companySegment: auth.companySegment,
         roleId: auth.roleId,
         roleName: auth.roleName,
         permissions: auth.permissions,

@@ -9,10 +9,19 @@ async function seedCompany(params: {
   code: string;
   name: string;
   cnpj: string;
+  segment: "PHARMACY" | "BEVERAGE_LOGISTICS" | "GENERAL";
   adminEmail: string;
 }) {
   const existing = await prisma.company.findUnique({ where: { code: params.code } });
-  if (existing) return existing;
+  if (existing) {
+    if (existing.segment !== params.segment) {
+      return prisma.company.update({
+        where: { id: existing.id },
+        data: { segment: params.segment },
+      });
+    }
+    return existing;
+  }
 
   const passwordHash = await bcrypt.hash("Senha@123", 10);
 
@@ -21,6 +30,7 @@ async function seedCompany(params: {
       code: params.code,
       name: params.name,
       cnpj: params.cnpj,
+      segment: params.segment,
     },
   });
 
@@ -82,6 +92,7 @@ async function main() {
     code: "farmacia-saude",
     name: "Farmácia Saúde Viva Ltda",
     cnpj: "12.345.678/0001-90",
+    segment: "PHARMACY",
     adminEmail: "admin@saude.com",
   });
 
@@ -89,6 +100,7 @@ async function main() {
     code: "distribuidora-alpha",
     name: "Distribuidora Alpha S.A.",
     cnpj: "98.765.432/0001-10",
+    segment: "BEVERAGE_LOGISTICS",
     adminEmail: "admin@alpha.com",
   });
 

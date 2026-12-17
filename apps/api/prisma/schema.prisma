@@ -14,6 +14,12 @@ enum UserStatus {
   TERMINATED
 }
 
+enum CompanySegment {
+  PHARMACY
+  BEVERAGE_LOGISTICS
+  GENERAL
+}
+
 enum PermissionEffect {
   GRANT
   REVOKE
@@ -80,13 +86,14 @@ enum InventoryItemStatus {
 }
 
 model Company {
-  id        String   @id @default(uuid())
-  code      String   @unique
+  id        String         @id @default(uuid())
+  code      String         @unique
   name      String
   cnpj      String?
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  segment   CompanySegment @default(GENERAL)
+  isActive  Boolean        @default(true)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
 
   settings             CompanySettings?
   roles                Role[]
@@ -267,6 +274,21 @@ model MedicationSyncLog {
   totalRows  Int
   syncedById String?
   syncedAt   DateTime @default(now())
+}
+
+model BeverageCatalog {
+  id           String   @id @default(uuid())
+  barcode      String   @unique
+  productName  String
+  brand        String?
+  quantityText String?
+  category     String?
+  imageUrl     String?
+  source       String   @default("OPEN_FOOD_FACTS")
+  updatedAt    DateTime @updatedAt
+
+  @@index([productName])
+  @@index([brand])
 }
 
 model PermissionAuditLog {

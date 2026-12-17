@@ -18,6 +18,7 @@ import {
   Search,
   FileSpreadsheet,
   Pill,
+  Beer,
 } from "lucide-react";
 import { PERMISSIONS, PermissionCode } from "@sgei/shared";
 import { apiFetch } from "@/lib/api";
@@ -138,14 +139,30 @@ export default function InicioPage() {
           badge: counts.lowOrOut > 0 ? `${counts.lowOrOut} baixo/zerado` : null,
           badgeTone: "rose",
         },
-        {
-          href: "/products?tab=anvisa",
-          title: "Base ANVISA / CMED",
-          description: "Sincronizar e importar medicamentos oficiais atualizados com EAN, PF e PMC.",
-          icon: Pill,
-          accent: "bg-emerald-50 text-emerald-700",
-          anyPermissions: [PERMISSIONS.PRODUCTS_VIEW, PERMISSIONS.PRODUCTS_MANAGE],
-        },
+        ...(user?.companySegment === "PHARMACY"
+          ? [
+              {
+                href: "/products?tab=anvisa",
+                title: "Base ANVISA / CMED",
+                description: "Sincronizar e importar medicamentos oficiais atualizados com EAN, PF e PMC.",
+                icon: Pill,
+                accent: "bg-emerald-50 text-emerald-700",
+                anyPermissions: [PERMISSIONS.PRODUCTS_VIEW, PERMISSIONS.PRODUCTS_MANAGE],
+              },
+            ]
+          : []),
+        ...(user?.companySegment === "BEVERAGE_LOGISTICS"
+          ? [
+              {
+                href: "/products?tab=beverages",
+                title: "Catálogo Bebidas / GTIN",
+                description: "Consultar marcas Ambev e bebidas por EAN via Open Food Facts.",
+                icon: Beer,
+                accent: "bg-amber-50 text-amber-700",
+                anyPermissions: [PERMISSIONS.PRODUCTS_VIEW, PERMISSIONS.PRODUCTS_MANAGE],
+              },
+            ]
+          : []),
         {
           href: "/products?tab=import",
           title: "Importar Planilha CSV",
