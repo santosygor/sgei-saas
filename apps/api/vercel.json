@@ -1,5 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "cd ../.. && npm install",
-  "buildCommand": "cd ../.. && npm run build --workspace=@sgei/shared && npm run db:generate && node -e \"if (process.env.DATABASE_URL) { require('child_process').execSync('npm run db:migrate:deploy --workspace=@sgei/api', { stdio: 'inherit' }); }\""
+  "buildCommand": "cd ../.. && npm run build --workspace=@sgei/shared && npm run db:generate && node -e \"if (process.env.DATABASE_URL) { const { execSync } = require('child_process'); execSync('npm run db:migrate:deploy --workspace=@sgei/api', { stdio: 'inherit' }); execSync('npm run db:bootstrap:cloud --workspace=@sgei/api', { stdio: 'inherit' }); }\""
 }
