@@ -12,6 +12,7 @@
     "dev:web": "npm run dev --workspace=@sgei/web",
     "build": "npm run build --workspace=@sgei/shared && npm run build --workspace=@sgei/api && npm run build --workspace=@sgei/web",
     "build:api": "npm run build --workspace=@sgei/shared && npm run db:generate && npm run build --workspace=@sgei/api",
+    "vercel:build:api": "npm run build --workspace=@sgei/shared && npm run db:generate && npm run db:bootstrap:cloud --workspace=@sgei/api",
     "build:web": "npm run build --workspace=@sgei/shared && npm run build --workspace=@sgei/web",
     "start:api": "npm run start --workspace=@sgei/api",
     "test": "npm run test --workspace=@sgei/shared && npm run test --workspace=@sgei/api",

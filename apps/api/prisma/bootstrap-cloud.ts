@@ -10,6 +10,9 @@ async function main() {
     return;
   }
 
+  console.log("[SGEI Bootstrap] Aplicando migrations no PostgreSQL...");
+  execSync("npx prisma migrate deploy", { stdio: "inherit" });
+
   const demoCompany = await prisma.company.findUnique({
     where: { code: "farmacia-saude" },
     select: { id: true },
