@@ -91,3 +91,27 @@ npm run test       # Vitest (regras puras em @sgei/shared e rotas/RBAC/FEFO em @
 npm run typecheck  # Verificação estrita de tipos nos 3 workspaces
 npm run build      # Build de produção completo
 ```
+
+---
+
+## Deploy em Nuvem (Vercel + Railway/Render)
+
+O projeto já está preparado para publicar o frontend (`apps/web`) na **Vercel** e a API (`apps/api`) + **PostgreSQL** no **Railway** ou **Render**.
+
+### 1. Backend (`apps/api`) + PostgreSQL (Railway ou Render)
+- **Build Command:** `npm install && npm run build:api`
+- **Start Command:** `npm run db:migrate:deploy --workspace=@sgei/api && npm run start:api`
+- **Variáveis de ambiente obrigatórias:**
+  - `NODE_ENV=production`
+  - `DATABASE_URL=<string de conexão do PostgreSQL>`
+  - `JWT_SECRET=<chave aleatória forte com 32+ caracteres>`
+  - `CORS_ORIGIN=https://seu-app.vercel.app`
+  - `APP_URL=https://seu-app.vercel.app`
+  - `COOKIE_SAME_SITE=lax` *(use `none` apenas no modo cross-domain direto abaixo)*
+
+### 2. Frontend (`apps/web`) na Vercel
+- Importe o repositório `santosygor/sgei-saas` na Vercel.
+- Defina **Root Directory** como `apps/web` (o arquivo `apps/web/vercel.json` já cuida da instalação e build do monorepo).
+- Escolha como conectar com a API:
+  - **Opção A — Proxy no mesmo domínio (Recomendada):** defina `API_PROXY_TARGET=https://sua-api.up.railway.app` nas Environment Variables da Vercel (antes do build) e mantenha `COOKIE_SAME_SITE=lax` na API. O navegador conversa apenas com o domínio da Vercel, evitando bloqueio de cookies de terceiros.
+  - **Opção B — Cross-domain direto:** na Vercel defina `NEXT_PUBLIC_API_URL=https://sua-api.up.railway.app/api/v1` e na API defina `COOKIE_SAME_SITE=none` e `COOKIE_SECURE=true`.

@@ -23,10 +23,18 @@ import { dashboardRouter } from "./modules/dashboard/dashboard.routes";
 export function createApp() {
   const app = express();
 
+  if (env.TRUST_PROXY) {
+    app.set("trust proxy", 1);
+  }
+
+  const allowedOrigins = env.CORS_ORIGIN.split(",")
+    .map((s) => s.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
   app.use(helmet());
   app.use(
     cors({
-      origin: env.CORS_ORIGIN.split(",").map((s) => s.trim()),
+      origin: allowedOrigins,
       credentials: true,
     })
   );

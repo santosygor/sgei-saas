@@ -1,4 +1,4 @@
-import { Router, Response } from "express";
+import { Router, Response, CookieOptions } from "express";
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import jwt, { SignOptions } from "jsonwebtoken";
@@ -32,23 +32,25 @@ function signToken(userId: string, companyId: string, jti: string) {
   return jwt.sign({ sub: userId, companyId, jti }, env.JWT_SECRET, options);
 }
 
+function getSessionCookieBaseOptions(): CookieOptions {
+  return {
+    httpOnly: true,
+    sameSite: env.COOKIE_SAME_SITE,
+    secure: env.COOKIE_SECURE,
+    path: "/",
+    ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}),
+  };
+}
+
 function setSessionCookie(res: Response, token: string) {
   res.cookie(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/",
+    ...getSessionCookieBaseOptions(),
     maxAge: 8 * 60 * 60 * 1000,
   });
 }
 
 function clearSessionCookie(res: Response) {
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/",
-  });
+  res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieBaseOptions());
 }
 
 function hashResetToken(rawToken: string): string {

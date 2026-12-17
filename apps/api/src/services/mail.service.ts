@@ -1,5 +1,14 @@
 import { env } from "../config/env";
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export async function sendPasswordResetEmail(params: {
   to: string;
   userName: string;
@@ -7,6 +16,10 @@ export async function sendPasswordResetEmail(params: {
   resetUrl: string;
 }): Promise<void> {
   if (env.RESEND_API_KEY) {
+    const safeUser = escapeHtml(params.userName);
+    const safeCompany = escapeHtml(params.companyName);
+    const safeResetUrl = escapeHtml(params.resetUrl);
+
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
@@ -18,9 +31,9 @@ export async function sendPasswordResetEmail(params: {
         to: [params.to],
         subject: `SGEI — Redefinição de senha (${params.companyName})`,
         html: `
-          <p>Olá, <strong>${params.userName}</strong>.</p>
-          <p>Recebemos uma solicitação para redefinir sua senha de acesso à empresa <strong>${params.companyName}</strong>.</p>
-          <p><a href="${params.resetUrl}">Clique aqui para definir uma nova senha</a> (link válido por 30 minutos).</p>
+          <p>Olá, <strong>${safeUser}</strong>.</p>
+          <p>Recebemos uma solicitação para redefinir sua senha de acesso à empresa <strong>${safeCompany}</strong>.</p>
+          <p><a href="${safeResetUrl}">Clique aqui para definir uma nova senha</a> (link válido por 30 minutos).</p>
           <p>Se você não solicitou essa alteração, ignore este e-mail.</p>
         `,
       }),

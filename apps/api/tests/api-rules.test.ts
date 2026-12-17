@@ -691,6 +691,7 @@ describe("SGEI API - Regras de Segurança, Multiempresa, Estoque, FEFO e Aprova�
     const setCookieHeader = loginRes.headers["set-cookie"] as unknown as string[];
     expect(setCookieHeader?.[0]).toContain("sgei_session=");
     expect(setCookieHeader?.[0]).toContain("HttpOnly");
+    expect(setCookieHeader?.[0]).toContain("SameSite=Lax");
 
     // Prepara sessão completa no mock para o middleware /me ler via cookie
     const createdSess = Array.from(mockState.sessions.values())[0];
@@ -704,6 +705,20 @@ describe("SGEI API - Regras de Segurança, Multiempresa, Estoque, FEFO e Aprova�
       .set("Cookie", setCookieHeader);
     expect(meRes.status).toBe(200);
     expect(meRes.body.user.email).toBe("auth@saude.com");
+
+    // Valida emissão SameSite=None; Secure para cenário cross-domain configurável via .env
+    const prevSameSite = env.COOKIE_SAME_SITE;
+    const prevSecure = env.COOKIE_SECURE;
+    env.COOKIE_SAME_SITE = "none";
+    env.COOKIE_SECURE = true;
+    const crossLoginRes = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ companyCode: "farmacia-saude", email: "auth@saude.com", password: "SenhaAntiga123" });
+    env.COOKIE_SAME_SITE = prevSameSite;
+    env.COOKIE_SECURE = prevSecure;
+    const crossCookie = (crossLoginRes.headers["set-cookie"] as unknown as string[])?.[0] ?? "";
+    expect(crossCookie).toContain("SameSite=None");
+    expect(crossCookie).toContain("Secure");
 
     // 2. Recuperação de senha
     const prevNodeEnv = env.NODE_ENV;
